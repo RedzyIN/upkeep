@@ -59,3 +59,25 @@ function badgePrioritas(string $p): string {
   ][$p] ?? "text-slate-600";
   return '<span class="text-xs font-semibold ' . $warna . '">' . e(ucfirst($p)) . '</span>';
 }
+
+/**
+ * Menghapus foto laporan dari folder uploads.
+ * Hanya menerima nama file, bukan path bebas.
+ * Mengembalikan true bila file sudah tidak ada di uploads/.
+ */
+function hapusFoto(?string $namaFoto): bool
+{
+    if ($namaFoto === null || trim($namaFoto) === "") {
+        return true;
+    }
+
+    // Cegah path traversal seperti ../../file.php
+    $namaFoto = basename($namaFoto);
+    $pathFoto = __DIR__ . "/../uploads/" . $namaFoto;
+
+    if (!is_file($pathFoto)) {
+        return true;
+    }
+
+    return @unlink($pathFoto);
+}

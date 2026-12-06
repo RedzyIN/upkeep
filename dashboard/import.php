@@ -1,9 +1,7 @@
 
 <?php
 require "../init.php";
-require "../data/dummy.php";
 
-previewLogin();
 
 // Mengirim respons JSON dan menghentikan proses.
 function balasJson(array $data, int $kode = 200): void

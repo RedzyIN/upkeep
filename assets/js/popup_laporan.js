@@ -280,31 +280,30 @@ document.addEventListener("DOMContentLoaded", function () {
         if (event.key === "Escape") tutupPopup();
     });
 
-    // Mode demo: perubahan belum disimpan ke database.
+    // Aksi nyata: arahkan ke halaman yang memproses perubahan di server.
     formTangani.addEventListener("submit", function (event) {
         event.preventDefault();
-        alert("Demo berhasil: status laporan sudah diuji. Perubahan belum tersimpan.");
-        tutupPopup();
+
+        const id = document.getElementById("tanganiId").value;
+
+        if (!/^[1-9]\d*$/.test(String(id))) {
+            alert("ID laporan tidak valid.");
+            return;
+        }
+
+        window.location.href = "detail.php?id=" + encodeURIComponent(id);
     });
 
     formEdit.addEventListener("submit", function (event) {
         event.preventDefault();
 
-        const judul = document.getElementById("editJudul").value.trim();
-        const lokasi = document.getElementById("editLokasi").value.trim();
+        const id = document.getElementById("editId").value;
 
-        if (!judul || !lokasi) {
-            alert("Judul dan lokasi wajib diisi.");
+        if (!/^[1-9]\d*$/.test(String(id))) {
+            alert("ID laporan tidak valid.");
             return;
         }
 
-        alert(
-            "Demo Edit berhasil diuji.\n" +
-            "Judul: " + judul + "\n" +
-            "Lokasi: " + lokasi + "\n\n" +
-            "Perubahan belum tersimpan ke database."
-        );
-
-        tutupPopup();
+        window.location.href = "edit.php?id=" + encodeURIComponent(id);
     });
 });
