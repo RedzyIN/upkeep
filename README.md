@@ -1,6 +1,6 @@
 <div align="center">
 
-# LaporFasilitas Kampus
+# Upkeep Kampus
 
 **Lapor kerusakan fasilitas kampus dengan mudah, lalu pantau sampai selesai.**
 
@@ -12,7 +12,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 <!-- Ganti dengan screenshot asli setelah halaman selesai -->
-<img src="docs/screenshots/dashboard.png" alt="Dashboard LaporFasilitas" width="85%">
+<img src="docs/screenshots/dashboard.png" alt="Dashboard Upkeep" width="85%">
 
 </div>
 
@@ -28,7 +28,7 @@ Di kampus, AC yang tidak dingin, lampu mati, atau keran bocor sering dilaporkan 
 
 Masalah serupa juga dibahas di beberapa penelitian di Indonesia ([jurnal ITN](https://ejournal.itn.ac.id/jati/article/download/13698/7583/), [trouble ticket LAPAN](https://openlibrary.telkomuniversity.ac.id/pustaka/files/65015/abstraksi/aplikasi-trouble-ticket-di-lapan-bandung.pdf)).
 
-**LaporFasilitas** memindahkan semuanya ke satu tempat: lapor, pantau, dan rekap.
+**Upkeep** memindahkan semuanya ke satu tempat: lapor, pantau, dan rekap.
 
 ## Cara kerjanya
 
