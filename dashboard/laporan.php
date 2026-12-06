@@ -494,6 +494,10 @@ require "../header.php";
           <td class="px-5 py-3">
             <div class="flex items-center justify-end gap-3">
 
+              <a href="detail.php?id=<?= $idLaporan ?>" class="inline-flex items-center gap-1 rounded-md border border-black/20 bg-white p-3 font-semibold text-slate-700 transition duration-300 ease-in-out hover:bg-slate-100">
+                <i data-lucide="file-text" class="h-4 w-4"></i>Detail
+              </a>
+
               <!-- Lihat detail / tangani -->
             <button type="button" data-popup="lihat" data-mode="<?= $teksLihat === 'Tangani' ? 'tangani' : 'detail' ?>" data-id="<?= $idLaporan ?>" data-judul="<?= e($r['judul']) ?>" data-lokasi="<?= e($r['lokasi']) ?>" data-pelapor="<?= e($r['pelapor'] ?? $u['nama'] ?? 'Pelapor') ?>" data-tanggal="<?= e($r['tanggal']) ?>" data-kategori="<?= e($r['kategori']) ?>" data-prioritas="<?= e($r['prioritas']) ?>" data-status="<?= e($r['status']) ?>" data-deskripsi="<?= e($r['deskripsi'] ?? 'Belum ada deskripsi.') ?>" class="inline-flex items-center border border-red-600 rounded-md p-3 gap-1 bg-white font-semibold text-red-700 hover:text-white hover:bg-red-600 transition duration-300 ease-in-out">
                 <i data-lucide="eye" class="h-4 w-4"></i><?= $teksLihat ?>

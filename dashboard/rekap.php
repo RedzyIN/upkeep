@@ -1,8 +1,6 @@
 <?php
 require "../init.php";
-require "../data/dummy.php";
 
-previewLogin();
 wajibLogin();
 
 $u = userLogin();

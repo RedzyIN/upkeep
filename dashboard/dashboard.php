@@ -1,7 +1,5 @@
 <?php
   require "../init.php";
-  require "../data/dummy.php";
-  previewLogin();                 // DUMMY: hapus baris ini saat login sungguhan sudah jadi
   wajibLogin();
 
   $u     = userLogin();

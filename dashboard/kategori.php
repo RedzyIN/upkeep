@@ -1,9 +1,7 @@
 
 <?php
 require "../init.php";
-require "../data/dummy.php";
 
-previewLogin();
 wajibAdmin();
 
 $judul = "Manajemen Kategori";

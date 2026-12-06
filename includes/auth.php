@@ -6,29 +6,30 @@ function userLogin() {                    // null kalau belum login
 function loginUser(array $row) {          // panggil setelah password_verify() berhasil
   session_regenerate_id(true);
   $_SESSION["user"] = [
-    "id"   => (int) $row["id"],
-    "nama" => $row["nama"],
-    "role" => $row["role"],
+    "id"    => (int) $row["id"],
+    "nama"  => $row["nama"],
+    "email" => $row["email"] ?? null,
+    "role"  => $row["role"],
   ];
 }
 
 function wajibLogin() {
   if (!userLogin()) {
     setFlash("warning", "Silakan login terlebih dahulu.");
-    redirect("login.php");
+    redirect(BASE_URL . "auth/login.php");
   }
 }
 
 function wajibAdmin() {
   wajibLogin();
-  if (userLogin()["role"] !== "admin") {
+  if ((userLogin()["role"] ?? "") !== "admin") {
     setFlash("error", "Halaman ini khusus admin.");
-    redirect("dashboard.php");
+    redirect(BASE_URL . "dashboard/dashboard.php");
   }
 }
 
 function wajibTamu() {
-  if (userLogin()) redirect("dashboard.php");
+  if (userLogin()) redirect(BASE_URL . "dashboard/dashboard.php");
 }
 
 function isAdmin(): bool {
