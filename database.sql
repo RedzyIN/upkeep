@@ -56,9 +56,11 @@ CREATE TABLE riwayat_status (
   id         INT AUTO_INCREMENT PRIMARY KEY,
   laporan_id INT NOT NULL,
   status     ENUM('dilaporkan','diproses','selesai') NOT NULL,
-  catatan    VARCHAR(255) NULL,
+  catatan    VARCHAR(1000) NULL,
+  user_id    INT NULL,                    -- admin yang mengubah status (NULL untuk riwayat awal)
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  FOREIGN KEY (laporan_id) REFERENCES laporan(id) ON DELETE CASCADE
+  FOREIGN KEY (laporan_id) REFERENCES laporan(id) ON DELETE CASCADE,
+  FOREIGN KEY (user_id)    REFERENCES users(id)   ON DELETE SET NULL
 );
 
 -- ===== DATA CONTOH =====

@@ -21,7 +21,7 @@
   // Peringatan laporan serupa:
   //   true  -> pakai DATA_DUMMY di bawah (belum butuh backend)
   //   false -> tanya ke server lewat fetch(), alamatnya URL_CEK_SERUPA
-  const PAKAI_DUMMY    = true;                                    // DUMMY: ubah ke false kalau endpoint sudah dibuat
+  const PAKAI_DUMMY    = false;                                    // DUMMY: ubah ke false kalau endpoint sudah dibuat
   const URL_CEK_SERUPA = "cek_serupa.php";                        // sesuaikan dengan lokasi file endpoint
   const URL_DETAIL     = "detail.php";                            // sesuaikan dengan halaman detail laporan
 

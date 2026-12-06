@@ -43,7 +43,7 @@
       <p class="mt-4 max-w-xl text-lg text-slate-600">Wadah terpadu mahasiswa, dosen, dan tenaga kependidikan untuk melaporkan WiFi, plafon, AC bocor, proyektor, hingga sarana laboratorium. Tidak ada laporan yang hilang di grup chat.</p>
 
       <div class="mt-8 flex flex-col gap-3 sm:flex-row">
-        <a href="<?= $sudahLogin ? 'auth/tambah.php' : 'auth/register.php' ?>"
+        <a href="<?= $sudahLogin ? 'dashboard/tambah_laporan.php' : 'auth/register.php' ?>"
            class="inline-flex items-center justify-center gap-2 rounded-md bg-red-700 px-5 py-3 font-semibold text-white hover:bg-red-800">
           Mulai Lapor <i data-lucide="arrow-right" class="h-4 w-4"></i>
         </a>

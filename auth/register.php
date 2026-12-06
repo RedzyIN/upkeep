@@ -119,6 +119,13 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
 
             if ($error === "") {
 
+                // Simpan password sebagai hash, bukan teks biasa.
+                $hashPassword = password_hash($password, PASSWORD_DEFAULT);
+
+                if ($hashPassword === false) {
+                    throw new RuntimeException("Password gagal diproses.");
+                }
+
                 $stmt = $pdo->prepare(
                     "INSERT INTO users
                         (nama, email, password, role, tipe, no_induk, unit)
@@ -129,7 +136,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 $stmt->execute([
                     "nama"     => $nama,
                     "email"    => $email,
-                    "password" => $password,
+                    "password" => $hashPassword,
                     "tipe"     => $tipe,
                     "no_induk" => $noInduk,
                     "unit"     => $unit,

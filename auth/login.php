@@ -37,13 +37,21 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
             // Pesan dibuat sama agar tidak membocorkan keberadaan email.
-            
-                if (
-                    !$user ||
-                    $password !== $user["password"]
-                ) {
-                    $error = "Email atau password salah.";
-                } else {
+            if (!$user || !password_verify($password, $user["password"])) {
+                $error = "Email atau password salah.";
+            } else {
+                // Perbarui hash bila algoritma default berubah.
+                if (password_needs_rehash($user["password"], PASSWORD_DEFAULT)) {
+                    $hashBaru = password_hash($password, PASSWORD_DEFAULT);
+                    $perbarui = $pdo->prepare(
+                        "UPDATE users SET password = :password WHERE id = :id"
+                    );
+                    $perbarui->execute([
+                        "password" => $hashBaru,
+                        "id"       => (int) $user["id"],
+                    ]);
+                }
+
                 // Buat sesi login dan regenerasi ID sesi.
                 loginUser($user);
 
