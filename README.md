@@ -1,6 +1,6 @@
 <div align="center">
 
-# Upkeep Kampus
+# Upkeep
 
 **Lapor kerusakan fasilitas kampus dengan mudah, lalu pantau sampai selesai.**
 
@@ -89,7 +89,7 @@ Semua library dimuat lewat CDN, jadi **tidak perlu Composer atau npm**.
 
 1. **Download proyek**
    ```bash
-   git clone https://github.com/RedzyIN/lapor-fasilitas-kampus.git
+   git clone https://github.com/RedzyIN/upkeep.git
    ```
    Pindahkan foldernya ke `htdocs` (XAMPP) atau `www` (Laragon).
 
@@ -101,7 +101,7 @@ Semua library dimuat lewat CDN, jadi **tidak perlu Composer atau npm**.
 
 4. **Buka di browser**
    ```
-   http://localhost/lapor-fasilitas-kampus
+   http://localhost/upkeep
    ```
 
 ### Akun demo
@@ -116,7 +116,7 @@ Semua library dimuat lewat CDN, jadi **tidak perlu Composer atau npm**.
 ## Struktur folder
 
 ```
-lapor-fasilitas-kampus/
+upkeep/
 ├── index.php            # Landing page
 ├── login.php  register.php  logout.php
 ├── dashboard.php        # Ringkasan + grafik
