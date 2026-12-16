@@ -108,7 +108,8 @@ langsung oleh Apache/Nginx atau `php -S`.
 upkeep/
 ├── index.php                  # Landing page + status layanan
 ├── init.php                   # session, BASE_URL, koneksi, auto-load includes/
-├── router.php                 # Router php -S: blokir akses langsung uploads/
+├── .htaccess                  # Proteksi file internal & folder bukan publik (Apache)
+├── router.php                 # Router php -S: blokir uploads/ dan file/folder internal
 ├── koneksi.example.php        # Template konfigurasi database (di-commit)
 ├── koneksi.uji.php            # Koneksi mode pengujian (ter-track)
 ├── koneksi.php                # Konfigurasi lokal (TIDAK di-commit)
@@ -140,11 +141,23 @@ upkeep/
 │   ├── profil.php  logout.php
 │   ├── cek_serupa.php         # JSON laporan serupa
 │   └── riwayat_status_api.php # JSON timeline
+├── assets/favicon.svg         # Favicon aplikasi
 ├── assets/js/                 # JavaScript per halaman
+├── deploy/
+│   └── apache-upkeep.conf.example # Contoh vhost Apache 2.4 produksi (HTTPS)
+├── docs/screenshots/          # Screenshot bukti pengujian browser
 ├── data/                      # data_unm.php (fakultas/jurusan), dummy.php (nonaktif)
 ├── uploads/                   # Foto unggahan (akses langsung ditolak)
 ├── uploads_test/              # Foto pengujian + .htaccess pelindung (isi diabaikan Git)
-└── tests/                     # Uji end-to-end, Apache, reset & uji instalasi DB
+└── tests/                     # Uji end-to-end, Apache, HTTPS, reset & uji instalasi DB
+    ├── e2e.sh
+    ├── apache_upload_test.sh
+    ├── https_secure_cookie_test.sh
+    ├── db_install_test.sh
+    ├── reset_database.sh
+    ├── password_input_test.php
+    ├── session_security_test.php
+    └── browser/               # Uji browser Playwright (flow, responsive, screenshots)
 ```
 
 ## 5. Persyaratan
@@ -153,6 +166,8 @@ upkeep/
   `pdo_mysql`, `fileinfo`, `mbstring`, `session`.
 - MySQL **8.x** (diuji 8.4.3) atau MariaDB **10.4+**.
 - Untuk pengujian otomatis: `bash`, `curl`, dan klien `mysql`.
+- Untuk uji browser (opsional): Node.js 18+, Playwright, paket `xlsx`, dan Chrome/Chromium.
+- Untuk uji HTTPS lokal (opsional): Apache dengan `mod_ssl` dan `openssl`.
 - Apache (XAMPP/Laragon) atau web server lain. Untuk pengembangan cepat,
   `php -S` juga cukup.
 - Browser modern untuk Tailwind, ApexCharts, dan export.
@@ -271,14 +286,6 @@ Untuk pengembangan tanpa Apache:
 php -S 127.0.0.1:8081 -t . router.php
 # buka http://127.0.0.1:8081
 ```
-OLD
-],
-[
-<<<'OLD'
-| Sintaks PHP | 37 file diperiksa dengan `php -l`, 0 error |
-OLD,
-<<<'NEW'
-| Sintaks PHP | 41 file diperiksa dengan `php -l`, 0 error |
 
 ## 8. Menjalankan dengan Laragon
 
@@ -359,8 +366,10 @@ Aturan akses:
 | Ekstensi PHP | `pdo_mysql`, `fileinfo`, `mbstring`, `session`, `json`, `openssl` |
 | Database | MySQL 8.4.3 (instance sementara di `127.0.0.1:3307`) |
 | Web server Apache | Apache 2.4.71 (Win64, Laragon) + mod_php PHP 8.3.37, `AllowOverride All` |
-| Alat bantu | Git Bash, `curl`, klien `mysql` |
-| Sintaks PHP | 37 file diperiksa dengan `php -l`, 0 error |
+| Alat bantu | Git Bash, `curl`, klien `mysql`, `openssl` 3.5.9 |
+| Browser | Google Chrome + Playwright 1.66.0, `xlsx` 0.18.5 |
+| HTTPS lokal | Apache 2.4.71 + `mod_ssl`, sertifikat self-signed |
+| Sintaks PHP | 41 file diperiksa dengan `php -l`, 0 error |
 
 ### Pemeriksaan sintaks
 
@@ -416,6 +425,46 @@ Skrip memeriksa: aplikasi berjalan di Apache, unggah foto nyata ke
 (403) termasuk saat sudah login, endpoint foto mengizinkan pemilik dan
 admin (200), menolak pengguna lain (403) dan tamu (302), serta aturan
 `.htaccess` tetap terpasang setelah cleanup dan pembuatan ulang folder uji.
+
+Uji cookie session `Secure` melalui HTTPS nyata (Apache + `mod_ssl`,
+sertifikat self-signed, database uji):
+
+```bash
+HTTPD_BIN=/path/ke/httpd.exe PHP_BIN=/path/ke/php.exe \
+MYSQL_BIN=/path/ke/mysql DB_PORT=3307 bash tests/https_secure_cookie_test.sh
+```
+
+Skrip membuat sertifikat dan konfigurasi Apache sementara (port default
+`8443`, dapat diubah lewat `HTTPS_TEST_PORT`), lalu memeriksa cookie session
+pada HTTPS memiliki atribut `Secure`, `HttpOnly`, `SameSite=Lax`, login dan
+dashboard melalui HTTPS berhasil, serta akses langsung `uploads/` dan
+`uploads_test/` tetap ditolak (403).
+
+Uji browser fungsional dan responsif (Playwright, database uji):
+
+```bash
+# 1. Siapkan dependensi sekali (memakai Chrome sistem lewat CHROME_PATH)
+cd tests/browser && npm install
+
+# 2. Jalankan server uji di terminal lain (dari root proyek)
+UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8082 -t . router.php
+
+# 3. Jalankan pengujian dari folder tests/browser
+PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
+CHROME_PATH="/path/ke/chrome" node flow.js
+PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
+CHROME_PATH="/path/ke/chrome" node responsive.js
+PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
+CHROME_PATH="/path/ke/chrome" node screenshots.js
+```
+
+`flow.js` menguji alur pengunjung, pelapor, dan admin dengan foto JPEG nyata
+(`tests/browser/fixtures/foto_rusak.jpg`) serta file Excel nyata untuk import,
+termasuk verifikasi file XLSX dan PDF hasil export. `responsive.js` memeriksa
+halaman utama pada viewport 390×844, 768×1024, dan 1440×900 (overflow
+horizontal, menu mobile, grafik, modal). `screenshots.js` menyimpan screenshot
+ke `docs/screenshots/`. Ketiga skrip mereset sendiri database `db_upkeep_test`
+(memerlukan `PHP_BIN` dan `MYSQL_BIN`) dan tidak memakai database operasional.
 
 ### Menjalankan aplikasi dalam mode pengujian
 
@@ -523,6 +572,10 @@ Dijalankan pada 16–17 Desember 2026 dengan MySQL 8.4.3, PHP 8.3.37, dan Apache
 | `tests/db_install_test.sh` (UPK-002/003 + REV-009/010 + login_attempts) | 39 | 39 | 0 | 0 | 0 |
 | `tests/password_input_test.php` (REV-011) | 5 | 5 | 0 | 0 | 0 |
 | `tests/session_security_test.php` (UPK-005) | 11 | 11 | 0 | 0 | 0 |
+| `tests/https_secure_cookie_test.sh` (Apache 2.4.71 + mod_ssl) | 8 | 8 | 0 | 0 | 0 |
+| `tests/browser/flow.js` (Playwright + Chrome, foto & Excel nyata) | 110 | 110 | 0 | 0 | 0 |
+| `tests/browser/responsive.js` (mobile/tablet/desktop) | 103 | 103 | 0 | 0 | 0 |
+| **Total suite otomatis + browser** | **445** | **445** | **0** | **0** | - |
 | `DB_NAME=db_upkeep bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `DB_HOST=192.0.2.1 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `tests/reset_database.sh` tanpa `UPKEEP_TESTING=1` | 0 | 0 | 0 | 0 | 2 (ditolak) |
@@ -543,7 +596,15 @@ lama, cookie session (HttpOnly, SameSite, Secure, strict mode), rate
 limiting login lintas session, logout POST dengan CSRF, serta perlindungan
 akses langsung `uploads/` dan `uploads_test/` melalui Apache dengan foto
 nyata (pemilik, admin, pengguna lain, tamu, cleanup, dan pembuatan ulang
-folder uji).
+folder uji). Uji browser mencakup pengunjung (landing, status layanan,
+registrasi, login, validasi), pelapor (dashboard, grafik, buat/edit/hapus
+laporan, foto nyata dan penggantian foto, pencarian, filter, popup timeline,
+profil, ganti password, logout), admin (dashboard, semua laporan, pagination,
+penanganan status + catatan + foto perbaikan, CRUD kategori/lokasi, import
+Excel nyata dan penanganan file tidak valid, filter rekap, export XLSX/PDF
+yang diverifikasi isinya), serta monitoring error console/jaringan. Uji
+responsif memeriksa 3 viewport (390×844, 768×1024, 1440×900) pada halaman
+pengunjung, pelapor, dan admin tanpa horizontal overflow.
 
 ### Hasil pengujian utama
 
@@ -555,7 +616,12 @@ folder uji).
 | Logout | PASS | POST + CSRF; GET ditolak; session & cookie dihapus |
 | Foto laporan | PASS | Pemilik/admin boleh; tamu/pengguna lain/URL langsung ditolak |
 | Apache foto | PASS | `uploads/` & `uploads_test/` 403; endpoint pemilik/admin 200, pengguna lain 403, tamu 302 |
-| Session cookie | PASS | HttpOnly, SameSite=Lax, Secure saat HTTPS, strict mode |
+| Session cookie | PASS | HttpOnly, SameSite=Lax, Secure saat HTTPS nyata (Apache mod_ssl), strict mode |
+| HTTPS lokal | PASS | Cookie `Secure` terkirim, login/dashboard 200 lewat HTTPS, `uploads/` & `uploads_test/` 403 |
+| Browser pelapor | PASS | Lihat/ubah/hapus laporan, foto nyata, timeline, profil, ganti password, logout |
+| Browser admin | PASS | Penanganan laporan, CRUD master data, import Excel, export XLSX/PDF terverifikasi |
+| Responsif | PASS | 3 viewport, tanpa horizontal overflow, menu mobile dan modal berfungsi |
+| File internal | PASS | `.htaccess` + `router.php` menolak `database.sql`, `README.md`, `tests/`, `.git/`, `koneksi.php` (403) |
 | Rate limit login | PASS | 5 gagal/15 menit per email+IP; lintas session; pulih setelah jendela lewat |
 | Akses dashboard tanpa login | PASS | Dialihkan ke `auth/login.php` |
 | Role access | PASS | User biasa ditolak di halaman admin |
@@ -565,11 +631,11 @@ folder uji).
 | Update status | PASS | Hanya admin, tersimpan + transaksi |
 | Timeline | PASS | Bertambah tiap perubahan, mencatat admin |
 | Import | PASS | Baris valid masuk, duplikat/invalid dilewati |
-| Export/rekap | PASS* | Sumber data rekap terverifikasi; file XLSX/PDF dibuat di browser (lihat batasan) |
+| Export/rekap | PASS | File XLSX terunduh dapat dibaca dan isinya cocok dengan tabel; PDF terunduh memiliki header %PDF dan penanda %%EOF |
 
-\* Pembuatan file Excel/PDF memakai library sisi browser, sehingga tidak
-dieksekusi oleh uji HTTP headless. Yang diuji adalah data rekap yang menjadi
-sumber export.
+Catatan: export memakai library di browser (SheetJS, jsPDF) dari CDN, sehingga
+pengujian browser membutuhkan koneksi internet. Pengujian browser dilakukan
+dengan Chrome headless melalui Playwright.
 
 ## 12. Daftar Route
 
@@ -618,29 +684,144 @@ sumber export.
 - Logout hanya POST dengan CSRF; session dan cookie dihapus.
 - Login dibatasi 5 percobaan gagal per email+IP dalam 15 menit
   (tabel `login_attempts`, berlaku lintas session).
+- File internal tidak dapat diakses melalui web: root `.htaccess` dan
+  `router.php` menolak `tests/`, `migrations/`, `seeds/`, `tools/`, `docs/`,
+  `.git`, file tersembunyi, file `.sql`/`.md`/log, serta `koneksi*.php` dan
+  `config.local.php`.
+- Cookie session `Secure` sudah diverifikasi melalui koneksi HTTPS nyata
+  (Apache + `mod_ssl`), selain pengujian unit konfigurasi session.
 
 ## 14. Fitur yang Belum Selesai / Batasan
 
-- Export Excel/PDF dijalankan di browser dan bergantung pada CDN; belum ada
-  pengujian otomatis untuk berkas hasilnya.
+- Export Excel/PDF dijalankan di browser dan bergantung pada CDN (SheetJS,
+  jsPDF). Pengujian browser memverifikasi file hasil unduhan dengan koneksi
+  internet; tanpa internet fitur export tidak tersedia.
 - Import hanya mendukung kategori dan lokasi, belum import laporan.
 - Belum ada verifikasi email, lupa password, manajemen pengguna, atau rating
   kepuasan pelapor.
 - Kolom `users.status` belum ada, sehingga penonaktifan akun belum didukung.
-- Perlindungan langsung folder upload melalui Apache terverifikasi dengan
-  Apache 2.4.71 + `mod_php` di Windows/Laragon melalui
-  `tests/apache_upload_test.sh`. Apache harus mengizinkan `.htaccess`
-  (`AllowOverride All` atau minimal `AuthConfig`). Konfigurasi Nginx tidak
-  disertakan; untuk Nginx tambahkan aturan agar `/uploads/` dan
-  `/uploads_test/` ditolak langsung.
+- Input password administrator pada terminal Windows interaktif nyata belum
+  diverifikasi otomatis; perilaku `Read-Host -AsSecureString` dan fallback
+  aman sudah diuji lewat simulasi di `tests/password_input_test.php`.
+- Cookie `Secure` sudah diverifikasi melalui HTTPS nyata pada Apache 2.4.71 +
+  `mod_ssl` dengan sertifikat self-signed di lingkungan lokal. Verifikasi
+  dengan sertifikat CA publik dan hosting nyata belum dilakukan.
+- Perlindungan upload melalui Apache diuji dengan `AllowOverride All`.
+  Bila hosting memakai Nginx atau `AllowOverride None`, gunakan aturan
+  ekuivalen di konfigurasi server (contoh untuk Apache ada di
+  `deploy/apache-upkeep.conf.example`; konfigurasi Nginx belum diuji).
 - Untuk `php -S`, jalankan dengan `router.php` seperti di dokumentasi;
   tanpa router, server bawaan PHP dapat menyajikan file statis langsung.
 - Jika folder `uploads_test/` dihapus manual, pulihkan dengan `git checkout`
   atau salin `uploads/.htaccess` ke `uploads_test/.htaccess` sebelum
   menjalankannya di Apache.
-- Belum ada framework unit test; pengujian berupa end-to-end HTTP dan
-  skrip uji CLI (session, password, instalasi database).
+- Uji browser membutuhkan Node.js, Playwright, dan Chrome; belum ada framework
+  unit test PHP.
 
-## 15. Lisensi
+## 15. Deployment
+
+### Persyaratan hosting
+
+- PHP 8.0+ (disarankan 8.3) dengan ekstensi `pdo_mysql`, `fileinfo`,
+  `mbstring`, `session`, `openssl`.
+- MySQL 8.x atau MariaDB 10.4+.
+- Apache 2.4 dengan `mod_php` atau PHP-FPM, dukungan `.htaccess`
+  (`AllowOverride All`), dan HTTPS (`mod_ssl` atau TLS di reverse proxy).
+- Folder `uploads/` dapat ditulisi user web. Folder `uploads_test/` tidak
+  diperlukan di produksi.
+- Browser pengguna dapat memuat CDN Tailwind, ApexCharts, Lucide, SweetAlert2,
+  SheetJS, dan jsPDF. Bila hosting offline, aset CDN harus di-host sendiri.
+
+### Konfigurasi produksi
+
+1. Salin file proyek ke document root hosting. Hapus `.git`, `tests/`, `docs/`,
+   dan `deploy/` bila tidak diperlukan (perlindungan `.htaccess` tetap aktif).
+2. Salin `koneksi.example.php` menjadi `koneksi.php` lalu isi kredensial
+   database produksi. Alternatif: environment variable `DB_HOST`, `DB_PORT`,
+   `DB_NAME`, `DB_USER`, `DB_PASS` atau `config.local.php`. Jangan commit
+   kredensial.
+3. Set `display_errors=Off` dan `log_errors=On` di php.ini/hosting. Contoh
+   konfigurasi Apache produksi ada di `deploy/apache-upkeep.conf.example`
+   (redirect HTTP ke HTTPS, TLS 1.2/1.3, batas upload, proteksi berlapis).
+   Pastikan `AllowOverride All` atau aturan penolakan di vhost aktif.
+4. Izinkan `uploads/` ditulisi user web; jangan memberi izin tulis ke file PHP.
+   Pastikan `uploads/.htaccess` ikut terpasang.
+5. Aktifkan HTTPS. Aplikasi menandai cookie session `Secure` bila request
+   HTTPS (`HTTPS=on` atau port 443).
+6. Pastikan `UPKEEP_TESTING` tidak diset di produksi. `koneksi.uji.php`
+   menolak host non-lokal dan database selain `db_upkeep_test`.
+
+### Instalasi database dan administrator
+
+```bash
+mysql -u root -p < database.sql
+php tools/create_admin.php
+```
+
+`database.sql` hanya membuat skema dan tidak membuat akun demo. Untuk database
+lama, jalankan migrasi di `migrations/` secara berurutan (aman dijalankan
+berulang).
+
+Periksa akun demo pada database lama sebelum produksi (jangan hapus otomatis
+tanpa persetujuan pengelola):
+
+```sql
+SELECT id, email, role FROM users
+ WHERE email IN ('admin@kampus.test','mahasiswa@kampus.test');
+```
+
+Jika akun demo ditemukan di database produksi, ganti kredensial atau tangani
+sesuai prosedur pengelola.
+
+### Backup, pemulihan, dan rollback
+
+```bash
+# Backup database
+mysqldump -u root -p --single-transaction db_upkeep > backup-db-YYYYMMDD.sql
+# Backup foto
+tar -czf backup-uploads-YYYYMMDD.tar.gz uploads/
+```
+
+Pemulihan: impor file SQL ke database kosong, ekstrak arsip `uploads/`, lalu
+pastikan `koneksi.php` menunjuk database yang benar. Rollback aplikasi: deploy
+commit/tag sebelumnya lalu sesuaikan migrasi database (semua migrasi bersifat
+aditif; backup sebelum migrasi wajib). Uji prosedur backup/restore di staging
+sebelum produksi.
+
+### Simulasi staging
+
+Jalankan aplikasi di salinan terisolasi dengan database uji `db_upkeep_test`
+dan `UPKEEP_TESTING=1`, lalu jalankan seluruh suite otomatis dan uji browser
+(bagian 11). Simulasi lokal dengan Apache 2.4.71 + PHP 8.3.37 + MySQL 8.4.3
+sudah dilakukan; deployment ke hosting nyata belum dilakukan dan memerlukan
+persetujuan pengguna.
+
+## 16. Screenshot
+
+Screenshot diambil dari aplikasi yang berjalan dengan database uji (Chrome,
+Playwright, animasi dinonaktifkan). File ada di `docs/screenshots/`:
+
+| Halaman | Desktop | Mobile / lainnya |
+|---|---|---|
+| Landing | `01-landing-desktop.png` | `02-landing-mobile.png` |
+| Login | - | `03-login-mobile.png` |
+| Dashboard pelapor | `04-reporter-dashboard-desktop.png` | `14-reporter-dashboard-mobile.png` |
+| Buat laporan + preview foto | `05-tambah-laporan-desktop.png` | - |
+| Detail laporan (pelapor) | `06-detail-laporan-desktop.png` | `16-detail-laporan-mobile.png` |
+| Profil | - | `17-profil-mobile.png` |
+| Dashboard admin | `07-admin-dashboard-desktop.png` | `18-admin-dashboard-mobile.png` |
+| Daftar laporan admin | `09-admin-reports-desktop.png` | `20-admin-laporan-mobile.png` |
+| Detail + penanganan admin | `10-admin-detail-handling.png` | - |
+| Rekap & export | `13-admin-rekap-desktop.png` | `18c-admin-rekap-mobile.png` |
+| Import Excel | `12-admin-import-desktop.png` | `19-admin-import-mobile.png` |
+| Kategori | `11-admin-kategori-desktop.png` | `11-admin-kategori-tablet.png` (tablet) |
+
+Contoh tampilan:
+
+![Landing desktop](docs/screenshots/01-landing-desktop.png)
+![Dashboard admin mobile](docs/screenshots/18-admin-dashboard-mobile.png)
+![Detail penanganan admin](docs/screenshots/10-admin-detail-handling.png)
+
+## 17. Lisensi
 
 MIT. Lihat [LICENSE](LICENSE).

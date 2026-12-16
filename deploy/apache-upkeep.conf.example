@@ -1,0 +1,63 @@
+# Contoh konfigurasi Apache 2.4 untuk Upkeep (produksi).
+# Sesuaikan nama domain, path proyek, user PHP, dan lokasi sertifikat TLS.
+# Contoh ini memakai mod_php. Bila memakai PHP-FPM, ganti blok php_admin_*
+# dengan konfigurasi pool PHP-FPM yang setara.
+
+<VirtualHost *:80>
+    ServerName upkeep.example.ac.id
+
+    # Arahkan seluruh trafik HTTP ke HTTPS.
+    RewriteEngine On
+    RewriteCond %{HTTPS} off
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+</VirtualHost>
+
+<VirtualHost *:443>
+    ServerName upkeep.example.ac.id
+    DocumentRoot /var/www/upkeep
+
+    SSLEngine on
+    SSLCertificateFile      /etc/ssl/certs/upkeep.example.ac.id.crt
+    SSLCertificateKeyFile   /etc/ssl/private/upkeep.example.ac.id.key
+    SSLCertificateChainFile /etc/ssl/certs/upkeep-ca-chain.crt
+    SSLProtocol             -all +TLSv1.2 +TLSv1.3
+
+    <Directory /var/www/upkeep>
+        Options -Indexes +FollowSymLinks
+        AllowOverride All
+        Require all granted
+        DirectoryIndex index.php
+    </Directory>
+
+    # Perlindungan berlapis bila AllowOverride tidak dapat diaktifkan di hosting.
+    # (Bila AllowOverride All aktif, .htaccess di root dan folder upload juga berlaku.)
+    <LocationMatch "^/(uploads|uploads_test)(/|$)">
+        Require all denied
+    </LocationMatch>
+    <LocationMatch "^/(tests|migrations|seeds|tools|docs|\.git)(/|$)">
+        Require all denied
+    </LocationMatch>
+    <FilesMatch "^\.">
+        Require all denied
+    </FilesMatch>
+    <FilesMatch "\.(sql|md|log|bak|ini|env|example)$">
+        Require all denied
+    </FilesMatch>
+
+    # Jangan tampilkan error ke pengguna; catat ke log server.
+    php_admin_flag display_errors Off
+    php_admin_flag display_startup_errors Off
+    php_admin_flag log_errors On
+    php_admin_value error_log /var/log/apache2/upkeep-php-error.log
+
+    # Batas unggah foto: aplikasi membatasi 2 MB per foto.
+    php_admin_value upload_max_filesize 2M
+    php_admin_value post_max_size 8M
+    php_admin_value max_file_uploads 5
+
+    # Aktifkan setelah HTTPS berjalan stabil (opsional).
+    # Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+    ErrorLog  /var/log/apache2/upkeep-error.log
+    CustomLog /var/log/apache2/upkeep-access.log combined
+</VirtualHost>
