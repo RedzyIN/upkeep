@@ -56,12 +56,12 @@
 <?php if ($admin): ?>
 <!-- ==================== ADMIN ==================== -->
 <div class="mb-6 grid gap-4 lg:grid-cols-3">
-  <section class="rounded-xl border border-black/10 bg-white p-5 lg:col-span-2">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5 lg:col-span-2">
     <h3 class="font-semibold">Laporan per Bulan</h3>
     <p class="mb-4 text-sm text-slate-500">6 bulan terakhir</p>
     <div id="chartBulanan"></div>
   </section>
-  <section class="rounded-xl border border-black/10 bg-white p-5">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5">
     <h3 class="font-semibold">Status Laporan</h3>
     <p class="mb-4 text-sm text-slate-500">Seluruh laporan</p>
     <div id="chartStatus"></div>
@@ -69,12 +69,12 @@
 </div>
  
 <div class="mb-6 grid gap-4 lg:grid-cols-3">
-  <section class="rounded-xl border border-black/10 bg-white p-5 lg:col-span-2">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5 lg:col-span-2">
     <h3 class="font-semibold">Laporan per Kategori</h3>
     <p class="mb-4 text-sm text-slate-500">Kerusakan apa yang paling sering terjadi</p>
     <div id="chartKategori"></div>
   </section>
-  <section class="rounded-xl border border-black/10 bg-white p-5">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5">
     <h3 class="font-semibold">5 Lokasi Paling Sering Dilaporkan</h3>
     <?php $maks = max(array_column($data["top_lokasi"], 1) ?: [1]); ?>
     <ul class="mt-4 space-y-3">
@@ -89,7 +89,7 @@
 </div>
  
 <div class="grid gap-4 lg:grid-cols-3">
-  <section class="rounded-xl border border-black/10 bg-white lg:col-span-2">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white lg:col-span-2">
     <div class="flex items-center justify-between border-b border-black/5 px-5 py-4">
       <h3 class="font-semibold">Perlu Perhatian</h3>
       <span class="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700"><?= (int) $data["kinerja"]["terlambat"] ?> terlambat</span>
@@ -113,7 +113,7 @@
     </div>
   </section>
  
-  <section class="rounded-xl border border-black/10 bg-white p-5">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5">
     <h3 class="mb-4 font-semibold">Kinerja Penanganan</h3>
     <dl class="space-y-4 text-sm">
       <div class="flex items-center justify-between"><dt class="text-slate-500">Rata-rata waktu selesai</dt><dd class="text-lg font-bold"><?= str_replace(".", ",", $data["kinerja"]["rata_hari"]) ?> hari</dd></div>
@@ -125,19 +125,19 @@
 <?php else: ?>
 <!-- ==================== USER ==================== -->
 <div class="mb-6 grid gap-4 lg:grid-cols-3">
-  <section class="rounded-xl border border-black/10 bg-white p-5 lg:col-span-2">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5 lg:col-span-2">
     <h3 class="font-semibold">Laporan Saya per Bulan</h3>
     <p class="mb-4 text-sm text-slate-500">6 bulan terakhir</p>
     <div id="chartBulanan"></div>
   </section>
-  <section class="rounded-xl border border-black/10 bg-white p-5">
+  <section class="min-w-0 rounded-xl border border-black/10 bg-white p-5">
     <h3 class="font-semibold">Status Laporan</h3>
     <p class="mb-4 text-sm text-slate-500">Semua laporan</p>
     <div id="chartStatus"></div>
   </section>
 </div>
  
-<section class="rounded-xl border border-black/10 bg-white">
+<section class="min-w-0 rounded-xl border border-black/10 bg-white">
   <div class="flex items-center justify-between border-b border-black/5 px-5 py-4">
     <h3 class="font-semibold">Laporan Terbaru</h3>
     <a href="laporan.php" class="text-sm font-semibold text-red-700 hover:underline">Lihat semua</a>

@@ -43,6 +43,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title><?= e($judul) ?> | Upkeep</title>
+  <link rel="icon" type="image/svg+xml" href="<?= BASE_URL ?>assets/favicon.svg">
  
   <!-- Ingat posisi sidebar (tutup/buka) sebelum halaman tampil, supaya tidak berkedip -->
   <script>try { if (localStorage.getItem("sidebarTutup") === "1") document.documentElement.classList.add("sidebar-tutup"); } catch (e) {}</script>
