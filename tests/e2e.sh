@@ -8,7 +8,8 @@
 #     sebelum ada operasi tulis/hapus.
 #   - Aplikasi HTTP dijalankan sendiri oleh skrip ini dengan UPKEEP_TESTING=1,
 #     sehingga database dan folder upload yang dipakai HTTP sama dengan CLI.
-#   - Database db_upkeep_test di-reset dari database.sql (hanya database uji).
+#   - Database db_upkeep_test di-reset lewat tests/reset_database.sh
+#     (skema database.sql + seed seeds/demo.sql; hanya database uji).
 #   - Foto pengujian disimpan di uploads_test/ (bukan uploads/ operasional).
 #   - config.local.php diabaikan saat UPKEEP_TESTING=1.
 #   - Exit code 0 bila semua test case PASS; 1 bila ada FAIL; 2 bila
@@ -115,7 +116,7 @@ fi
   || abort "MySQL uji tidak dapat dihubungi di $DB_HOST:$DB_PORT. $(cat "$DIR/mysql.err")"
 
 # Hanya database uji (db_upkeep_test, sudah dicek di atas) yang di-reset.
-sed 's/db_upkeep/db_upkeep_test/g' "$ROOT/database.sql" | tr -d '\r' | "${MYSQL[@]}" >/dev/null 2>"$DIR/import.err" \
+MYSQL_BIN="$MYSQL_BIN" bash "$ROOT/tests/reset_database.sh" >/dev/null 2>"$DIR/import.err" \
   || abort "Gagal menyiapkan database uji db_upkeep_test. $(cat "$DIR/import.err")"
 
 DB_SEEN="$("$PHP_BIN" "$ROOT/tests/q.php" "SELECT DATABASE();" 2>"$DIR/preflight.err")" \
@@ -375,6 +376,29 @@ S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/admin.html" -w "%{http_code
   --data-urlencode "password=admin123" -L "$BASE/auth/login.php")
 check "Login admin berhasil" "$S" "200"
 has "Dashboard admin menampilkan ringkasan" "$DIR/admin.html" "Perlu Perhatian"
+
+# ============ E2. UPK-003: pembuatan administrator pertama ============
+CREATE_OUT="$(printf 'Admin Setup\nsetup.admin@kampus.test\nSetupAdmin123\nSetupAdmin123\n' | "$PHP_BIN" tools/create_admin.php 2>"$DIR/create_admin.err")"
+CREATE_RC=$?
+check "Pembuatan administrator pertama berhasil" "$CREATE_RC" "0"
+check "Role administrator hasil setup adalah admin" "$("$PHP_BIN" tests/q.php "SELECT role FROM users WHERE email='setup.admin@kampus.test';")" "admin"
+HASH_SETUP=$("$PHP_BIN" tests/q.php "SELECT password FROM users WHERE email='setup.admin@kampus.test';")
+case "$HASH_SETUP" in
+  '$2y$'*|'$argon2'*) ok "Password administrator setup tersimpan sebagai hash" ;;
+  *) bad "Password administrator setup tersimpan sebagai hash" "nilai=$HASH_SETUP" ;;
+esac
+if [ -n "$HASH_SETUP" ] && [ "$HASH_SETUP" != "SetupAdmin123" ]; then ok "Password administrator setup bukan plaintext"; else bad "Password administrator setup bukan plaintext" "hash tidak valid"; fi
+case "$CREATE_OUT" in
+  *SetupAdmin123*) bad "Output pembuatan admin tidak memuat password" "password tercetak" ;;
+  *) ok "Output pembuatan admin tidak memuat password" ;;
+esac
+code sa "$BASE/auth/login.php" >/dev/null
+TOK=$(token "$DIR/out.html")
+S=$(curl -s -b "$DIR/jar_sa" -c "$DIR/jar_sa" -o "$DIR/login_admin_setup.html" -w "%{http_code}" \
+  --data-urlencode "csrf=$TOK" --data-urlencode "email=setup.admin@kampus.test" \
+  --data-urlencode "password=SetupAdmin123" -L "$BASE/auth/login.php")
+check "Login administrator hasil setup berhasil" "$S" "200"
+has "Dashboard administrator hasil setup menampilkan ringkasan" "$DIR/login_admin_setup.html" "Perlu Perhatian"
 
 S=$(code a "$BASE/dashboard/detail.php?id=$NEWID")
 check "Admin dapat membuka detail laporan user" "$S" "200"

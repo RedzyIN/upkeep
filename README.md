@@ -104,8 +104,10 @@ upkeep/
 ├── koneksi.uji.php            # Koneksi mode pengujian (ter-track)
 ├── koneksi.php                # Konfigurasi lokal (TIDAK di-commit)
 ├── config.local.php           # Opsional, override konfigurasi (TIDAK di-commit)
-├── database.sql               # Skema + data contoh (instalasi baru)
+├── database.sql               # Skema database saja (aman dijalankan ulang)
+├── seeds/demo.sql             # Seed akun & data demo (khusus demo/pengujian)
 ├── migrations/                # Migrasi aman untuk database yang sudah ada
+├── tools/create_admin.php     # Pembuatan akun administrator lewat CLI
 ├── includes/
 │   ├── auth.php               # userLogin, loginUser, wajibLogin, wajibAdmin
 │   ├── functions.php          # e(), redirect, flash, CSRF, badge, hapusFoto
@@ -130,7 +132,7 @@ upkeep/
 ├── data/                      # data_unm.php (fakultas/jurusan), dummy.php (nonaktif)
 ├── uploads/                   # Foto unggahan + .htaccess pelindung
 ├── uploads_test/              # Foto pengujian (dibuat/dibersihkan e2e, diabaikan Git)
-└── tests/                     # Uji end-to-end (bash + PHP)
+└── tests/                     # Uji end-to-end (bash + PHP), reset & uji instalasi DB
 ```
 
 ## 5. Persyaratan
@@ -195,6 +197,24 @@ mysql -u root -p < database.sql
 
 Atau lewat phpMyAdmin → tab **Import** → pilih `database.sql`.
 
+Catatan keamanan instalasi:
+
+- `database.sql` hanya berisi skema. File ini tidak memakai `DROP TABLE`
+  dan aman dijalankan ulang; data yang sudah ada tetap tersimpan.
+- `database.sql` tidak membuat akun demo. Buat administrator pertama lewat
+  CLI (password diminta interaktif, disimpan sebagai hash, tidak ditulis ke
+  log/Git):
+  ```bash
+  php tools/create_admin.php
+  ```
+- Data demo untuk demonstrasi dan automated testing dipisahkan di
+  `seeds/demo.sql` dan tidak boleh dimuat di produksi:
+  ```bash
+  mysql -u root -p < seeds/demo.sql
+  ```
+- Perubahan skema untuk database lama dijalankan lewat file di
+  `migrations/`.
+
 ### Migrasi database lama
 
 Jika database dibuat sebelum penambahan kolom pelaku pada timeline:
@@ -213,8 +233,9 @@ Migrasi ini menambah `riwayat_status.user_id` (nullable) dan memperlebar
 3. Buka <http://localhost/phpmyadmin>, pilih tab **Import**, unggah
    `database.sql`.
 4. Salin `koneksi.example.php` menjadi `koneksi.php` di folder proyek.
-5. Buka <http://localhost/upkeep/index.php>.
-6. Masuk lewat <http://localhost/upkeep/auth/login.php>.
+5. Buat administrator pertama: `php tools/create_admin.php`.
+6. Buka <http://localhost/upkeep/index.php>.
+7. Masuk lewat <http://localhost/upkeep/auth/login.php>.
 
 Untuk pengembangan tanpa Apache:
 
@@ -229,8 +250,9 @@ php -S 127.0.0.1:8081 -t .
 2. Letakkan proyek di `C:\laragon\www\upkeep`.
 3. Buka <http://localhost/phpmyadmin> (atau HeidiSQL), import `database.sql`.
 4. Salin `koneksi.example.php` menjadi `koneksi.php`.
-5. Buka <http://upkeep.test> atau <http://localhost/upkeep>.
-6. Masuk lewat `/auth/login.php`.
+5. Buat administrator pertama: `php tools/create_admin.php`.
+6. Buka <http://upkeep.test> atau <http://localhost/upkeep>.
+7. Masuk lewat `/auth/login.php`.
 
 Jika MySQL Laragon memakai port berbeda (mis. 3307), atur di `koneksi.php`
 atau `config.local.php`:
@@ -241,15 +263,18 @@ return ["host"=>"127.0.0.1","port"=>"3307","name"=>"db_upkeep","user"=>"root","p
 
 ## 9. Akun Demo dan Role
 
-`database.sql` menyertakan dua akun contoh (kredensial demo, bukan data
-rahasia):
+`database.sql` tidak membuat akun demo. Akun demo hanya tersedia setelah
+`seeds/demo.sql` dimuat pada lingkungan demonstrasi/pengujian (kredensial
+demo, bukan kredensial operasional):
 
 | Role | Email | Password |
 |---|---|---|
 | Administrator | `admin@kampus.test` | `admin123` |
 | Pelapor (mahasiswa) | `mahasiswa@kampus.test` | `user123` |
 
-Segera ganti password akun demo sebelum dipakai di lingkungan nyata.
+Untuk instalasi produksi, buat administrator dengan password sendiri lewat
+`php tools/create_admin.php`. Password disimpan dengan `password_hash()`
+dan tidak disimpan dalam source code, log, atau Git.
 
 **Role**
 
@@ -296,7 +321,7 @@ Aturan akses:
 | Ekstensi PHP | `pdo_mysql`, `fileinfo`, `mbstring`, `session`, `json`, `openssl` |
 | Database | MySQL 8.4.3 (instance sementara di `127.0.0.1:3307`) |
 | Alat bantu | Git Bash, `curl`, klien `mysql` |
-| Sintaks PHP | 33 file diperiksa dengan `php -l`, 0 error |
+| Sintaks PHP | 34 file diperiksa dengan `php -l`, 0 error |
 
 ### Pemeriksaan sintaks
 
@@ -310,14 +335,23 @@ for f in $(git ls-files '*.php'); do "$PHP_BIN" -l "$f" || exit 1; done
 Pengujian hanya memakai database **`db_upkeep_test`** pada MySQL lokal
 (`127.0.0.1`, `localhost`, atau `::1`). Database operasional tidak dipakai.
 
-`tests/e2e.sh` menyiapkan ulang database uji secara otomatis dari
-`database.sql` setiap kali dijalankan (`db_upkeep` diganti menjadi
-`db_upkeep_test` pada aliran SQL). Jika ingin menyiapkan manual:
+`tests/e2e.sh` menyiapkan ulang database uji secara otomatis lewat
+`tests/reset_database.sh`. Skrip reset hanya berjalan dengan
+`UPKEEP_TESTING=1` pada host lokal dan database `db_upkeep_test`, lalu
+memuat skema `database.sql` dan seed demo `seeds/demo.sql`. Jika ingin
+menyiapkan manual:
 
 ```bash
 # HANYA untuk database uji. Jangan jalankan terhadap database operasional.
-sed 's/db_upkeep/db_upkeep_test/g' database.sql \
-  | mysql --protocol=TCP -h127.0.0.1 -P3307 -uroot
+UPKEEP_TESTING=1 DB_PORT=3307 MYSQL_BIN=mysql bash tests/reset_database.sh
+```
+
+Uji keamanan instalasi database (skema idempoten, tanpa demo di produksi,
+seed demo, migration, guard reset):
+
+```bash
+UPKEEP_TESTING=1 PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
+  bash tests/db_install_test.sh
 ```
 
 ### Menjalankan aplikasi dalam mode pengujian
@@ -384,9 +418,11 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
 3. **Helper query ikut menolak.** `tests/q.php` menjalankan
    `tests/bootstrap.php`, memuat `koneksi.uji.php`, lalu menolak bila
    database aktif bukan `db_upkeep_test`.
-4. **Database uji di-reset.** Hanya `db_upkeep_test` yang diimpor ulang
-   dari `database.sql` di awal setiap putaran, sehingga pengujian dapat
-   diulang dengan hasil yang sama.
+4. **Database uji di-reset oleh mekanisme khusus uji.** Hanya
+   `db_upkeep_test` yang di-reset lewat `tests/reset_database.sh` (skema
+   `database.sql` + seed `seeds/demo.sql`) di awal setiap putaran. Skrip
+   reset menolak berjalan tanpa `UPKEEP_TESTING=1`, pada host non-lokal,
+   atau untuk database selain `db_upkeep_test`.
 5. **HTTP dan CLI memakai lingkungan yang sama.** Skrip menjalankan
    `php -S 127.0.0.1:$E2E_PORT` dengan environment variable pengujian yang
    sama dengan perintah CLI.
@@ -412,19 +448,20 @@ Dijalankan pada 16 Desember 2026 dengan MySQL 8.4.3 dan PHP 8.3.37:
 
 | Skenario | Total | PASS | FAIL | SKIPPED | Exit code |
 |---|---|---|---|---|---|
-| `tests/e2e.sh` (putaran 1) | 95 | 95 | 0 | 0 | 0 |
-| `tests/e2e.sh` (putaran 2, ulang) | 95 | 95 | 0 | 0 | 0 |
-| `E2E_SELF_TEST_FAIL=1 bash tests/e2e.sh` | 96 | 95 | 1 | 0 | 1 |
+| `tests/e2e.sh` (baseline + UPK-003) | 102 | 102 | 0 | 0 | 0 |
+| `tests/db_install_test.sh` (UPK-002/UPK-003) | 24 | 24 | 0 | 0 | 0 |
 | `DB_NAME=db_upkeep bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `DB_HOST=192.0.2.1 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
-| `DB_PORT=3399 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (MySQL tidak dapat dihubungi) |
-| `php tests/q.php "SELECT 1;"` tanpa `UPKEEP_TESTING` | 0 | 0 | 0 | 0 | 2 (ditolak) |
+| `tests/reset_database.sh` tanpa `UPKEEP_TESTING=1` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 
 Skenario yang dicakup: registrasi, login/logout, autentikasi dan otorisasi,
 dashboard, CRUD laporan, detail laporan, perubahan status, timeline, CRUD
 kategori/lokasi, upload dan penghapusan foto, pencarian/filter/pagination,
 import, rekap, profil, perubahan password, CSRF, SQL injection, XSS,
-akses laporan pengguna lain, transaksi dan rollback.
+akses laporan pengguna lain, transaksi dan rollback, instalasi database
+kosong, instalasi ulang tanpa kehilangan data, pemisahan seed demo,
+migration yang menjaga data, guard reset database uji, serta pembuatan dan
+login administrator pertama dengan password hash.
 
 ### Hasil pengujian utama
 
