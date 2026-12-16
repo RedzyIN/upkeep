@@ -87,6 +87,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Validasi koneksi.php SEBELUM membuka koneksi database apa pun.
+"$PHP_BIN" -r 'require "tests/bootstrap.php";' >/dev/null 2>"$DIR/koneksi.err" \
+  || abort "Konfigurasi koneksi ditolak: $(cat "$DIR/koneksi.err")"
+
+# Cek port HTTP SEBELUM reset database atau menghapus folder upload uji.
+if curl -s --max-time 1 -o /dev/null "$BASE/index.php"; then
+  abort "Port $E2E_PORT sudah dipakai proses lain. Hentikan server itu atau set E2E_PORT ke port lain."
+fi
+if ! PORT_CHECK_OUT="$("$PHP_BIN" -r '$s=@stream_socket_server("tcp://127.0.0.1:".$argv[1], $e, $m); if(!$s){fwrite(STDERR, $m ?: "port tidak dapat dipakai"); exit(1);} fclose($s);' "$E2E_PORT" 2>&1)"; then
+  abort "Port $E2E_PORT sudah dipakai proses lain ($PORT_CHECK_OUT). Hentikan server itu atau set E2E_PORT ke port lain."
+fi
+
 MYSQL=( "$MYSQL_BIN" --protocol=TCP -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" --default-character-set=utf8mb4 )
 if [ -n "$DB_PASS" ]; then
   export MYSQL_PWD="$DB_PASS"
@@ -113,10 +125,6 @@ rm -rf "$UPLOAD_DIR" && mkdir -p "$UPLOAD_DIR" || abort "Gagal menyiapkan folder
 
 OP_BEFORE="$(ls -A uploads 2>/dev/null | sort | tr '\n' '|')"
 
-if curl -s --max-time 1 -o /dev/null "$BASE/index.php"; then
-  abort "Port $E2E_PORT sudah dipakai proses lain. Hentikan server itu atau set E2E_PORT ke port lain."
-fi
-
 "$PHP_BIN" -S "127.0.0.1:$E2E_PORT" -t "$ROOT_WIN" > "$DIR/server.log" 2>&1 &
 SERVER_PID=$!
 
@@ -139,7 +147,21 @@ ok()   { PASS=$((PASS+1)); printf 'PASS | %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf 'FAIL | %s | %s\n' "$1" "$2"; }
 check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "harap=$3 dapat=$2"; fi; }
 has()  { if grep -q -- "$3" "$2"; then ok "$1"; else bad "$1" "teks '$3' tidak ada di $2"; fi; }
-nothas(){ if grep -q -- "$3" "$2"; then bad "$1" "teks '$3' seharusnya tidak ada"; else ok "$1"; fi; }
+nothas(){
+  if [ ! -f "$2" ] || [ ! -r "$2" ]; then
+    bad "$1" "file tidak tersedia atau tidak dapat dibaca: $2"
+    return
+  fi
+  grep -q -- "$3" "$2"
+  local rc=$?
+  if [ "$rc" -eq 0 ]; then
+    bad "$1" "teks '$3' seharusnya tidak ada"
+  elif [ "$rc" -eq 1 ]; then
+    ok "$1"
+  else
+    bad "$1" "gagal membaca file $2 (grep exit $rc)"
+  fi
+}
 
 token() { # $1 = html file
   grep -o 'name="csrf" value="[a-f0-9]*"' "$1" | head -1 | sed 's/.*value="//;s/"//'
@@ -475,7 +497,7 @@ curl -s -b "$DIR/jar_u4" -c "$DIR/jar_u4" -o "$DIR/login_lama.html" \
 has "Login dengan password lama gagal" "$DIR/login_lama.html" "Email atau password salah"
 
 # akses laporan user lain
-"$PHP_BIN" -r 'require "koneksi.php"; $s=$pdo->prepare("INSERT IGNORE INTO users (nama,email,password,role,tipe,no_induk,unit) VALUES (?,?,?,?,?,?,?)"); $s->execute(["Orang Lain","lain@kampus.test",password_hash("admin123",PASSWORD_DEFAULT),"user","mahasiswa","20249999","-"]);'
+"$PHP_BIN" -r 'require "tests/bootstrap.php"; require "koneksi.php"; $s=$pdo->prepare("INSERT IGNORE INTO users (nama,email,password,role,tipe,no_induk,unit) VALUES (?,?,?,?,?,?,?)"); $s->execute(["Orang Lain","lain@kampus.test",password_hash("admin123",PASSWORD_DEFAULT),"user","mahasiswa","20249999","-"]);'
 code o "$BASE/auth/login.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_o" -c "$DIR/jar_o" -o /dev/null --data-urlencode "csrf=$TOK" \
@@ -563,7 +585,7 @@ done
 
 # ============ G. Transaksi & rollback ============
 ROLL=$("$PHP_BIN" -r '
-require "koneksi.php";
+require "tests/bootstrap.php"; require "koneksi.php";
 $before = (int) $pdo->query("SELECT COUNT(*) FROM laporan")->fetchColumn();
 $pdo->beginTransaction();
 try {

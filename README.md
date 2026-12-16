@@ -363,18 +363,26 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
    `db_upkeep_test`, folder upload bukan `uploads_test`, atau `PHP_BIN` /
    `MYSQL_BIN` tidak ditemukan. Pemeriksaan ini terjadi sebelum impor,
    reset database, atau penghapusan file.
+   Port HTTP juga diperiksa sebelum reset database dan sebelum menghapus
+   `uploads_test/`. Bila port terpakai, skrip berhenti dengan exit code 2
+   tanpa mengubah database maupun folder uji.
+   Sebelum koneksi database dibuka, `tests/bootstrap.php` memeriksa
+   `koneksi.php`. File yang tidak ada, lama, atau tidak mendukung isolasi
+   (tanpa penanda `UPKEEP_KONEKSI_ISOLASI`) ditolak dengan exit code 2.
+   Skrip tidak pernah menimpa `koneksi.php`; perbarui manual dari
+   `koneksi.example.php` bila diperlukan.
 2. **Konfigurasi operasional diabaikan.** Dengan `UPKEEP_TESTING=1`,
    `koneksi.php` / `koneksi.example.php` tidak membaca `config.local.php`
    dan menolak host non-lokal atau database selain `db_upkeep_test`.
-3. **Helper query ikut menolak.** `tests/q.php` menolak berjalan bila
-   `UPKEEP_TESTING=1` tidak diset atau database aktif bukan
-   `db_upkeep_test`.
+3. **Helper query ikut menolak.** `tests/q.php` menjalankan
+   `tests/bootstrap.php` sebelum membuka `koneksi.php`, lalu menolak bila
+   database aktif bukan `db_upkeep_test`.
 4. **Database uji di-reset.** Hanya `db_upkeep_test` yang diimpor ulang
    dari `database.sql` di awal setiap putaran, sehingga pengujian dapat
    diulang dengan hasil yang sama.
 5. **HTTP dan CLI memakai lingkungan yang sama.** Skrip menjalankan
    `php -S 127.0.0.1:$E2E_PORT` dengan environment variable pengujian yang
-   sama dengan perintah CLI. Bila port sudah dipakai, skrip berhenti.
+   sama dengan perintah CLI.
 6. **Foto terisolasi.** Semua unggahan pengujian masuk ke `uploads_test/`
    (masuk `.gitignore`). Skrip membandingkan isi `uploads/` sebelum dan
    sesudah pengujian; perubahan pada folder operasional membuat test gagal.

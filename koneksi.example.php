@@ -33,6 +33,10 @@
  * ---------------------------------------------------------------------
  */
 
+// Penanda versi koneksi yang mendukung isolasi pengujian. tests/bootstrap.php
+// menolak koneksi.php lama yang tidak memiliki penanda ini (tanpa menimpanya).
+define("UPKEEP_KONEKSI_ISOLASI", true);
+
 $modeUji = getenv("UPKEEP_TESTING") === "1";
 
 if ($modeUji) {

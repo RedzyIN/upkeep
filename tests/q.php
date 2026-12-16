@@ -1,14 +1,10 @@
 <?php
 // Helper uji: jalankan SQL pada database uji dan cetak hasil sebagai TSV.
-// Menolak berjalan bila mode pengujian tidak aktif atau database bukan
-// db_upkeep_test, supaya query pengujian tidak pernah menyentuh database
-// operasional.
+// Menolak berjalan bila mode pengujian tidak aktif, koneksi.php lama/tidak
+// aman, atau database bukan db_upkeep_test. Validasi konfigurasi berjalan
+// sebelum koneksi.php dibuka.
 
-if (getenv("UPKEEP_TESTING") !== "1") {
-    fwrite(STDERR, "Ditolak: tests/q.php hanya boleh dijalankan dengan UPKEEP_TESTING=1." . PHP_EOL);
-    exit(2);
-}
-
+require __DIR__ . "/bootstrap.php";
 require __DIR__ . "/../koneksi.php";
 
 try {
