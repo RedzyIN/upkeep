@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Reset database pengujian db_upkeep_test ke kondisi awal:
-#   skema dari database.sql + seed demo dari seeds/demo.sql.
+#   skema dari database.sql + seed demo lewat tools/seed_demo.php.
 #
 # HANYA untuk lingkungan uji:
 #   - Wajib UPKEEP_TESTING=1.
@@ -13,6 +13,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT" || exit 2
 
+PHP_BIN="${PHP_BIN:-php}"
 MYSQL_BIN="${MYSQL_BIN:-mysql}"
 DB_HOST="${DB_HOST:-127.0.0.1}"
 DB_PORT="${DB_PORT:-3307}"
@@ -34,6 +35,7 @@ esac
 
 [ "$DB_NAME" = "db_upkeep_test" ] || abort "Reset database ditolak: DB_NAME='$DB_NAME', hanya db_upkeep_test yang boleh di-reset."
 
+command -v "$PHP_BIN" >/dev/null 2>&1 || abort "PHP tidak ditemukan: $PHP_BIN (set PHP_BIN)."
 command -v "$MYSQL_BIN" >/dev/null 2>&1 || abort "Klien mysql tidak ditemukan: $MYSQL_BIN (set MYSQL_BIN)."
 
 MYSQL=( "$MYSQL_BIN" --protocol=TCP -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" --default-character-set=utf8mb4 )
@@ -51,7 +53,9 @@ fi
 sed 's/db_upkeep/db_upkeep_test/g' "$ROOT/database.sql" | tr -d '\r' | "${MYSQL[@]}" >/dev/null 2>&1 \
   || abort "Gagal memuat skema database uji dari database.sql."
 
-sed 's/db_upkeep/db_upkeep_test/g' "$ROOT/seeds/demo.sql" | tr -d '\r' | "${MYSQL[@]}" >/dev/null 2>&1 \
-  || abort "Gagal memuat seed demo pengujian dari seeds/demo.sql."
+# Seed demo hanya lewat mekanisme yang memvalidasi target database uji.
+DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" DB_USER="$DB_USER" DB_PASS="$DB_PASS" \
+  "$PHP_BIN" "$ROOT/tools/seed_demo.php" "--database=db_upkeep_test" >/dev/null 2>&1 \
+  || abort "Gagal memuat seed demo pengujian lewat tools/seed_demo.php."
 
 printf 'Database uji db_upkeep_test siap (skema + seed demo).\n'

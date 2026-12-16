@@ -116,7 +116,7 @@ fi
   || abort "MySQL uji tidak dapat dihubungi di $DB_HOST:$DB_PORT. $(cat "$DIR/mysql.err")"
 
 # Hanya database uji (db_upkeep_test, sudah dicek di atas) yang di-reset.
-MYSQL_BIN="$MYSQL_BIN" bash "$ROOT/tests/reset_database.sh" >/dev/null 2>"$DIR/import.err" \
+PHP_BIN="$PHP_BIN" MYSQL_BIN="$MYSQL_BIN" bash "$ROOT/tests/reset_database.sh" >/dev/null 2>"$DIR/import.err" \
   || abort "Gagal menyiapkan database uji db_upkeep_test. $(cat "$DIR/import.err")"
 
 DB_SEEN="$("$PHP_BIN" "$ROOT/tests/q.php" "SELECT DATABASE();" 2>"$DIR/preflight.err")" \

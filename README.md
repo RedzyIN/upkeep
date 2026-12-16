@@ -105,9 +105,10 @@ upkeep/
 ├── koneksi.php                # Konfigurasi lokal (TIDAK di-commit)
 ├── config.local.php           # Opsional, override konfigurasi (TIDAK di-commit)
 ├── database.sql               # Skema database saja (aman dijalankan ulang)
-├── seeds/demo.sql             # Seed akun & data demo (khusus demo/pengujian)
+├── seeds/demo.sql             # Seed demo (dimuat via tools/seed_demo.php)
 ├── migrations/                # Migrasi aman untuk database yang sudah ada
 ├── tools/create_admin.php     # Pembuatan akun administrator lewat CLI
+├── tools/seed_demo.php        # Seeding demo tervalidasi (database demo/uji kosong)
 ├── includes/
 │   ├── auth.php               # userLogin, loginUser, wajibLogin, wajibAdmin
 │   ├── functions.php          # e(), redirect, flash, CSRF, badge, hapusFoto
@@ -202,16 +203,23 @@ Catatan keamanan instalasi:
 - `database.sql` hanya berisi skema. File ini tidak memakai `DROP TABLE`
   dan aman dijalankan ulang; data yang sudah ada tetap tersimpan.
 - `database.sql` tidak membuat akun demo. Buat administrator pertama lewat
-  CLI (password diminta interaktif, disimpan sebagai hash, tidak ditulis ke
-  log/Git):
+  CLI. Password diminta interaktif dengan input tersembunyi (Windows memakai
+  PowerShell `Read-Host -AsSecureString`; bila penyembunyian tidak tersedia,
+  proses berhenti dengan exit code 2 dan instruksi jelas). Password disimpan
+  sebagai hash dan tidak ditulis ke layar, log, atau Git:
   ```bash
   php tools/create_admin.php
   ```
 - Data demo untuk demonstrasi dan automated testing dipisahkan di
-  `seeds/demo.sql` dan tidak boleh dimuat di produksi:
+  `seeds/demo.sql` dan hanya boleh dimuat lewat `tools/seed_demo.php`:
   ```bash
-  mysql -u root -p < seeds/demo.sql
+  php tools/seed_demo.php --database=db_upkeep_demo
   ```
+  `seeds/demo.sql` tidak memilih database sendiri (tanpa `USE`). Tool hanya
+  menerima database demo/pengujian yang masih kosong (`db_upkeep_demo`,
+  `db_upkeep_test`, `db_upkeep_install_test`) pada host lokal; database
+  operasional `db_upkeep` ditolak. Relasi laporan demo dicari berdasarkan
+  email pengguna dan nama kategori/lokasi, bukan ID hard-coded.
 - Perubahan skema untuk database lama dijalankan lewat file di
   `migrations/`.
 
@@ -264,8 +272,9 @@ return ["host"=>"127.0.0.1","port"=>"3307","name"=>"db_upkeep","user"=>"root","p
 ## 9. Akun Demo dan Role
 
 `database.sql` tidak membuat akun demo. Akun demo hanya tersedia setelah
-`seeds/demo.sql` dimuat pada lingkungan demonstrasi/pengujian (kredensial
-demo, bukan kredensial operasional):
+`seeds/demo.sql` dimuat lewat `tools/seed_demo.php` ke database
+demonstrasi/pengujian yang kosong (kredensial demo, bukan kredensial
+operasional):
 
 | Role | Email | Password |
 |---|---|---|
@@ -273,8 +282,9 @@ demo, bukan kredensial operasional):
 | Pelapor (mahasiswa) | `mahasiswa@kampus.test` | `user123` |
 
 Untuk instalasi produksi, buat administrator dengan password sendiri lewat
-`php tools/create_admin.php`. Password disimpan dengan `password_hash()`
-dan tidak disimpan dalam source code, log, atau Git.
+`php tools/create_admin.php`. Password diminta dengan input tersembunyi
+(Windows memakai PowerShell), disimpan dengan `password_hash()`, dan tidak
+disimpan dalam source code, log, atau Git.
 
 **Role**
 
@@ -321,7 +331,7 @@ Aturan akses:
 | Ekstensi PHP | `pdo_mysql`, `fileinfo`, `mbstring`, `session`, `json`, `openssl` |
 | Database | MySQL 8.4.3 (instance sementara di `127.0.0.1:3307`) |
 | Alat bantu | Git Bash, `curl`, klien `mysql` |
-| Sintaks PHP | 34 file diperiksa dengan `php -l`, 0 error |
+| Sintaks PHP | 37 file diperiksa dengan `php -l`, 0 error |
 
 ### Pemeriksaan sintaks
 
@@ -338,20 +348,26 @@ Pengujian hanya memakai database **`db_upkeep_test`** pada MySQL lokal
 `tests/e2e.sh` menyiapkan ulang database uji secara otomatis lewat
 `tests/reset_database.sh`. Skrip reset hanya berjalan dengan
 `UPKEEP_TESTING=1` pada host lokal dan database `db_upkeep_test`, lalu
-memuat skema `database.sql` dan seed demo `seeds/demo.sql`. Jika ingin
-menyiapkan manual:
+memuat skema `database.sql` dan seed demo lewat `tools/seed_demo.php`.
+Jika ingin menyiapkan manual:
 
 ```bash
 # HANYA untuk database uji. Jangan jalankan terhadap database operasional.
-UPKEEP_TESTING=1 DB_PORT=3307 MYSQL_BIN=mysql bash tests/reset_database.sh
+UPKEEP_TESTING=1 DB_PORT=3307 PHP_BIN=php MYSQL_BIN=mysql bash tests/reset_database.sh
 ```
 
 Uji keamanan instalasi database (skema idempoten, tanpa demo di produksi,
-seed demo, migration, guard reset):
+seed demo tervalidasi, relasi data, migration, guard reset):
 
 ```bash
 UPKEEP_TESTING=1 PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
   bash tests/db_install_test.sh
+```
+
+Uji input password CLI (input pipa, pilihan Windows/POSIX, fallback aman):
+
+```bash
+php tests/password_input_test.php
 ```
 
 ### Menjalankan aplikasi dalam mode pengujian
@@ -420,9 +436,11 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
    database aktif bukan `db_upkeep_test`.
 4. **Database uji di-reset oleh mekanisme khusus uji.** Hanya
    `db_upkeep_test` yang di-reset lewat `tests/reset_database.sh` (skema
-   `database.sql` + seed `seeds/demo.sql`) di awal setiap putaran. Skrip
-   reset menolak berjalan tanpa `UPKEEP_TESTING=1`, pada host non-lokal,
-   atau untuk database selain `db_upkeep_test`.
+   `database.sql` + seed lewat `tools/seed_demo.php`) di awal setiap
+   putaran. Skrip reset menolak berjalan tanpa `UPKEEP_TESTING=1`, pada host
+   non-lokal, atau untuk database selain `db_upkeep_test`. Tool seed demo
+   juga menolak database non-demo/uji, database tidak kosong, dan host
+   non-lokal.
 5. **HTTP dan CLI memakai lingkungan yang sama.** Skrip menjalankan
    `php -S 127.0.0.1:$E2E_PORT` dengan environment variable pengujian yang
    sama dengan perintah CLI.
@@ -449,7 +467,8 @@ Dijalankan pada 16 Desember 2026 dengan MySQL 8.4.3 dan PHP 8.3.37:
 | Skenario | Total | PASS | FAIL | SKIPPED | Exit code |
 |---|---|---|---|---|---|
 | `tests/e2e.sh` (baseline + UPK-003) | 102 | 102 | 0 | 0 | 0 |
-| `tests/db_install_test.sh` (UPK-002/UPK-003) | 24 | 24 | 0 | 0 | 0 |
+| `tests/db_install_test.sh` (UPK-002/003 + REV-009/010) | 35 | 35 | 0 | 0 | 0 |
+| `tests/password_input_test.php` (REV-011) | 5 | 5 | 0 | 0 | 0 |
 | `DB_NAME=db_upkeep bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `DB_HOST=192.0.2.1 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `tests/reset_database.sh` tanpa `UPKEEP_TESTING=1` | 0 | 0 | 0 | 0 | 2 (ditolak) |
@@ -460,8 +479,11 @@ kategori/lokasi, upload dan penghapusan foto, pencarian/filter/pagination,
 import, rekap, profil, perubahan password, CSRF, SQL injection, XSS,
 akses laporan pengguna lain, transaksi dan rollback, instalasi database
 kosong, instalasi ulang tanpa kehilangan data, pemisahan seed demo,
-migration yang menjaga data, guard reset database uji, serta pembuatan dan
-login administrator pertama dengan password hash.
+validasi target dan database kosong untuk seed demo, kebenaran relasi
+pengguna/kategori/lokasi laporan demo, migration yang menjaga data, guard
+reset database uji, pembuatan dan login administrator pertama dengan
+password hash, input password tersembunyi Windows/POSIX, serta fallback
+aman bila penyembunyian tidak tersedia.
 
 ### Hasil pengujian utama
 
