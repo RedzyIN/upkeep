@@ -128,14 +128,16 @@ upkeep/
 ├── assets/js/                 # JavaScript per halaman
 ├── data/                      # data_unm.php (fakultas/jurusan), dummy.php (nonaktif)
 ├── uploads/                   # Foto unggahan + .htaccess pelindung
+├── uploads_test/              # Foto pengujian (dibuat/dibersihkan e2e, diabaikan Git)
 └── tests/                     # Uji end-to-end (bash + PHP)
 ```
 
 ## 5. Persyaratan
 
-- PHP **8.0+** (diuji pada PHP 8.0.30) dengan ekstensi:
+- PHP **8.0+** (diuji pada PHP 8.3.37) dengan ekstensi:
   `pdo_mysql`, `fileinfo`, `mbstring`, `session`.
-- MySQL **8.x** (diuji 8.4.3) atau MariaDB **10.4+** (diuji 10.4.32).
+- MySQL **8.x** (diuji 8.4.3) atau MariaDB **10.4+**.
+- Untuk pengujian otomatis: `bash`, `curl`, dan klien `mysql`.
 - Apache (XAMPP/Laragon) atau web server lain. Untuk pengembangan cepat,
   `php -S` juga cukup.
 - Browser modern untuk Tailwind, ApexCharts, dan export.
@@ -177,6 +179,9 @@ Catatan:
   pernah menaruh kredensial asli di repository.
 - Koneksi memakai PDO dengan `ERRMODE_EXCEPTION`, `utf8mb4`, dan
   `EMULATE_PREPARES = false`.
+- Mode pengujian (`UPKEEP_TESTING=1`) mengabaikan `config.local.php`, hanya
+  mengizinkan host lokal dan database `db_upkeep_test`, serta menyimpan foto
+  ke `uploads_test/`. Lihat bagian [11. Pengujian](#11-pengujian).
 - Pesan gagal koneksi hanya menampilkan instruksi umum; detail teknis masuk
   log server.
 
@@ -281,49 +286,130 @@ Aturan akses:
 
 ## 11. Pengujian
 
+### Lingkungan yang diuji
+
+| Komponen | Nilai |
+|---|---|
+| PHP CLI | 8.3.37 (Windows, Laragon) |
+| Ekstensi PHP | `pdo_mysql`, `fileinfo`, `mbstring`, `session`, `json`, `openssl` |
+| Database | MySQL 8.4.3 (instance sementara di `127.0.0.1:3307`) |
+| Alat bantu | Git Bash, `curl`, klien `mysql` |
+| Sintaks PHP | 32 file diperiksa dengan `php -l`, 0 error |
+
 ### Pemeriksaan sintaks
 
 ```bash
-for f in $(git ls-files '*.php') dashboard/detail.php dashboard/riwayat_status_api.php dashboard/cek_serupa.php; do php -l "$f"; done
+PHP_BIN=php
+for f in $(git ls-files '*.php'); do "$PHP_BIN" -l "$f" || exit 1; done
 ```
 
-### Uji end-to-end dengan MySQL sungguhan
+### Menyiapkan database pengujian
 
-`tests/e2e.sh` menjalankan 94 pemeriksaan melalui HTTP (cookie session,
-multipart upload, dan query database langsung). Skenario mencakup:
-registrasi, login salah/benar, logout, akses tanpa login, pembatasan role,
-CRUD laporan, upload valid/tidak valid/terlalu besar, pencarian, filter,
-pagination, detail, perubahan status, timeline, edit, hapus, CSRF, SQL
-injection, XSS, akses laporan pengguna lain, CRUD kategori/lokasi,
-import, rekap, ganti password, dan rollback transaksi.
+Pengujian hanya memakai database **`db_upkeep_test`** pada MySQL lokal
+(`127.0.0.1`, `localhost`, atau `::1`). Database operasional tidak dipakai.
 
-Persiapan:
+`tests/e2e.sh` menyiapkan ulang database uji secara otomatis dari
+`database.sql` setiap kali dijalankan (`db_upkeep` diganti menjadi
+`db_upkeep_test` pada aliran SQL). Jika ingin menyiapkan manual:
 
 ```bash
-# 1. Buat database uji (JANGAN memakai database produksi)
+# HANYA untuk database uji. Jangan jalankan terhadap database operasional.
 sed 's/db_upkeep/db_upkeep_test/g' database.sql \
-  | mysql -h127.0.0.1 -P3306 -uroot
-
-# 2. Arahkan aplikasi ke database uji, mis. lewat config.local.php
-#    ["name" => "db_upkeep_test"]
-
-# 3. Jalankan web server dari root proyek
-php -S 127.0.0.1:8081 -t .
-
-# 4. Di terminal lain, dari root proyek
-bash tests/e2e.sh
+  | mysql --protocol=TCP -h127.0.0.1 -P3307 -uroot
 ```
 
-Hasil yang benar-benar dijalankan pada lingkungan pengembangan:
+### Menjalankan aplikasi dalam mode pengujian
 
-| Mesin database | Perintah | Hasil |
-|---|---|---|
-| MariaDB 10.4.32 (XAMPP) | `DB_PORT=3307 bash tests/e2e.sh` | **94 PASS / 0 FAIL** (diulang 4x) |
-| MySQL 8.4.3 (Laragon) | `DB_PORT=3308 MYSQL_BIN=... bash tests/e2e.sh` | **94 PASS / 0 FAIL** (diulang 6x) |
+```bash
+mkdir -p uploads_test
+UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8081 -t .
+```
 
-Catatan: uji ini membuat dan menghapus data di `db_upkeep_test` serta
-menulis file sementara ke `uploads/` (dibersihkan di akhir skrip). Jangan
-menjalankannya terhadap database produksi.
+Pada mode ini:
+
+- `config.local.php` diabaikan; koneksi memakai `DB_HOST`, `DB_PORT`,
+  `DB_NAME`, `DB_USER`, `DB_PASS` dan ditolak bila host bukan lokal atau
+  nama database bukan `db_upkeep_test`.
+- Foto ditulis dan dibaca dari `uploads_test/`, bukan `uploads/`.
+
+`tests/e2e.sh` menjalankan server uji ini sendiri dan menghentikannya di
+akhir, sehingga aplikasi HTTP dan skrip CLI pasti memakai database serta
+folder upload yang sama.
+
+### Menjalankan pengujian otomatis
+
+Prasyarat: MySQL lokal berjalan (default port `3307`) dan port uji `8081`
+belum dipakai. Bila `php` atau `mysql` tidak ada di `PATH`, set `PHP_BIN`
+dan `MYSQL_BIN`.
+
+```bash
+PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 bash tests/e2e.sh
+```
+
+Variabel opsional: `DB_HOST`, `DB_PORT`, `DB_NAME` (wajib
+`db_upkeep_test`), `DB_USER`, `DB_PASS`, `E2E_PORT` (default 8081),
+`PHP_BIN`, `MYSQL_BIN`.
+
+Kontrol negatif untuk membuktikan exit code kegagalan:
+
+```bash
+E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
+```
+
+### Mekanisme isolasi dan safety check
+
+1. **Validasi sebelum operasi apa pun.** `tests/e2e.sh` menghentikan proses
+   dengan exit code 2 bila `DB_HOST` bukan host lokal, `DB_NAME` bukan
+   `db_upkeep_test`, folder upload bukan `uploads_test`, atau `PHP_BIN` /
+   `MYSQL_BIN` tidak ditemukan. Pemeriksaan ini terjadi sebelum impor,
+   reset database, atau penghapusan file.
+2. **Konfigurasi operasional diabaikan.** Dengan `UPKEEP_TESTING=1`,
+   `koneksi.php` / `koneksi.example.php` tidak membaca `config.local.php`
+   dan menolak host non-lokal atau database selain `db_upkeep_test`.
+3. **Helper query ikut menolak.** `tests/q.php` menolak berjalan bila
+   `UPKEEP_TESTING=1` tidak diset atau database aktif bukan
+   `db_upkeep_test`.
+4. **Database uji di-reset.** Hanya `db_upkeep_test` yang diimpor ulang
+   dari `database.sql` di awal setiap putaran, sehingga pengujian dapat
+   diulang dengan hasil yang sama.
+5. **HTTP dan CLI memakai lingkungan yang sama.** Skrip menjalankan
+   `php -S 127.0.0.1:$E2E_PORT` dengan environment variable pengujian yang
+   sama dengan perintah CLI. Bila port sudah dipakai, skrip berhenti.
+6. **Foto terisolasi.** Semua unggahan pengujian masuk ke `uploads_test/`
+   (masuk `.gitignore`). Skrip membandingkan isi `uploads/` sebelum dan
+   sesudah pengujian; perubahan pada folder operasional membuat test gagal.
+   Pembersihan hanya menghapus `uploads_test/` dan direktori sementara.
+7. **Tidak menyentuh database operasional.** Tidak ada kredensial yang
+   ditulis ke repository. `config.local.php` dan `koneksi.php` tetap
+   diabaikan Git.
+
+### Exit code
+
+| Kode | Arti |
+|---|---|
+| `0` | Semua test case PASS |
+| `1` | Minimal satu test case FAIL |
+| `2` | Prasyarat atau pemeriksaan keamanan gagal (tidak ada pengujian dijalankan) |
+
+### Hasil pengujian aktual
+
+Dijalankan pada 16 Desember 2026 dengan MySQL 8.4.3 dan PHP 8.3.37:
+
+| Skenario | Total | PASS | FAIL | SKIPPED | Exit code |
+|---|---|---|---|---|---|
+| `tests/e2e.sh` (putaran 1) | 95 | 95 | 0 | 0 | 0 |
+| `tests/e2e.sh` (putaran 2, ulang) | 95 | 95 | 0 | 0 | 0 |
+| `E2E_SELF_TEST_FAIL=1 bash tests/e2e.sh` | 96 | 95 | 1 | 0 | 1 |
+| `DB_NAME=db_upkeep bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
+| `DB_HOST=192.0.2.1 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
+| `DB_PORT=3399 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (MySQL tidak dapat dihubungi) |
+| `php tests/q.php "SELECT 1;"` tanpa `UPKEEP_TESTING` | 0 | 0 | 0 | 0 | 2 (ditolak) |
+
+Skenario yang dicakup: registrasi, login/logout, autentikasi dan otorisasi,
+dashboard, CRUD laporan, detail laporan, perubahan status, timeline, CRUD
+kategori/lokasi, upload dan penghapusan foto, pencarian/filter/pagination,
+import, rekap, profil, perubahan password, CSRF, SQL injection, XSS,
+akses laporan pengguna lain, transaksi dan rollback.
 
 ### Hasil pengujian utama
 

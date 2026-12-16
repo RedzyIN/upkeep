@@ -61,9 +61,30 @@ function badgePrioritas(string $p): string {
 }
 
 /**
- * Menghapus foto laporan dari folder uploads.
+ * Folder penyimpanan foto. Mode pengujian memakai uploads_test/ agar
+ * foto pengujian tidak bercampur dengan foto operasional di uploads/.
+ */
+function folderUpload(): string
+{
+    if (getenv("UPKEEP_TESTING") === "1") {
+        return __DIR__ . "/../uploads_test/";
+    }
+
+    return __DIR__ . "/../uploads/";
+}
+
+/** URL publik untuk sebuah nama file foto. */
+function urlUpload(string $namaFoto): string
+{
+    $folder = getenv("UPKEEP_TESTING") === "1" ? "uploads_test/" : "uploads/";
+
+    return BASE_URL . $folder . rawurlencode($namaFoto);
+}
+
+/**
+ * Menghapus foto laporan dari folder upload (uploads/ atau uploads_test/).
  * Hanya menerima nama file, bukan path bebas.
- * Mengembalikan true bila file sudah tidak ada di uploads/.
+ * Mengembalikan true bila file sudah tidak ada di folder upload.
  */
 function hapusFoto(?string $namaFoto): bool
 {
@@ -73,7 +94,7 @@ function hapusFoto(?string $namaFoto): bool
 
     // Cegah path traversal seperti ../../file.php
     $namaFoto = basename($namaFoto);
-    $pathFoto = __DIR__ . "/../uploads/" . $namaFoto;
+    $pathFoto = folderUpload() . $namaFoto;
 
     if (!is_file($pathFoto)) {
         return true;

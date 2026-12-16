@@ -238,7 +238,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                     $namaFile = bin2hex(random_bytes(16))
                         . "." . $tipeFoto[$mime];
 
-                    $folderUpload = __DIR__ . "/../uploads/";
+                    $folderUpload = folderUpload();
 
                     if (!is_dir($folderUpload)) {
                         $error = "Folder uploads tidak ditemukan.";
@@ -497,7 +497,7 @@ $inp = "w-full rounded-md border border-black/20 bg-white px-3 py-2.5 text-sm fo
                 <p class="mb-2 text-sm font-semibold">Foto saat ini</p>
 
                 <img
-                    src="<?= e(BASE_URL . "uploads/" . rawurlencode($laporan["foto"])) ?>"
+                    src="<?= e(urlUpload($laporan["foto"])) ?>"
                     alt="Foto laporan saat ini"
                     class="max-h-64 rounded-lg border border-black/10 object-contain"
                 >

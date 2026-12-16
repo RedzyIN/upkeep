@@ -1,26 +1,138 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Uji end-to-end Upkeep: autentikasi, laporan, status, timeline, role,
 # CRUD kategori/lokasi, import, serta pemeriksaan keamanan dasar.
 #
-# Prasyarat:
-#   1. MySQL/MariaDB berjalan dan database uji sudah diimpor:
-#        sed 's/db_upkeep/db_upkeep_test/g' database.sql | mysql -h127.0.0.1 -P3307 -uroot
-#   2. koneksi.php / config.local.php menunjuk ke database uji tersebut.
-#   3. Web server PHP berjalan di port 8081 dari root proyek:
-#        php -S 127.0.0.1:8081 -t .
-#   4. Jalankan dari root proyek:  bash tests/e2e.sh
+# LINGKUNGAN TERISOLASI:
+#   - Skrip ini HANYA mau berjalan pada host lokal dan database db_upkeep_test.
+#     Nilai DB_NAME selain db_upkeep_test atau DB_HOST non-lokal akan ditolak
+#     sebelum ada operasi tulis/hapus.
+#   - Aplikasi HTTP dijalankan sendiri oleh skrip ini dengan UPKEEP_TESTING=1,
+#     sehingga database dan folder upload yang dipakai HTTP sama dengan CLI.
+#   - Database db_upkeep_test di-reset dari database.sql (hanya database uji).
+#   - Foto pengujian disimpan di uploads_test/ (bukan uploads/ operasional).
+#   - config.local.php diabaikan saat UPKEEP_TESTING=1.
+#   - Exit code 0 bila semua test case PASS; 1 bila ada FAIL; 2 bila
+#     prasyarat/pemeriksaan keamanan gagal.
 #
-# Variabel opsional: BASE, DB_PORT, MYSQL_BIN
-# Skrip ini MEMBUAT dan MENGHAPUS data di database uji. Jangan arahkan ke
-# database produksi.
-# Uji end-to-end Upkeep.
-BASE="${BASE:-http://127.0.0.1:8081}"
+# Prasyarat:
+#   1. MySQL/MariaDB berjalan di host lokal (default 127.0.0.1:3307).
+#   2. PHP CLI tersedia (set PHP_BIN bila `php` tidak ada di PATH).
+#   3. Klien mysql tersedia (set MYSQL_BIN bila `mysql` tidak ada di PATH).
+#   4. Port uji (default 8081) belum dipakai proses lain.
+#   5. Jalankan dari root proyek: bash tests/e2e.sh
+#
+# Variabel opsional:
+#   PHP_BIN, MYSQL_BIN, DB_HOST, DB_PORT, DB_NAME (wajib db_upkeep_test),
+#   DB_USER, DB_PASS, E2E_PORT (default 8081)
+#   E2E_SELF_TEST_FAIL=1  -> menambah satu FAIL sengaja (uji exit code)
+
+set -u
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT" || exit 2
+
+PHP_BIN="${PHP_BIN:-php}"
+MYSQL_BIN="${MYSQL_BIN:-mysql}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
 DB_PORT="${DB_PORT:-3307}"
-MYSQL_BIN="${MYSQL_BIN:-/c/xampp/mysql/bin/mysql.exe}"
-DIR="/tmp/upkeep_test"
-if command -v cygpath >/dev/null 2>&1; then WIN="$(cygpath -m "$DIR")"; else WIN="$DIR"; fi
-MYSQL="$MYSQL_BIN -h127.0.0.1 -P$DB_PORT -uroot db_upkeep_test -N -B"
-rm -rf "$DIR"; mkdir -p "$DIR"
+DB_NAME="${DB_NAME:-db_upkeep_test}"
+DB_USER="${DB_USER:-root}"
+DB_PASS="${DB_PASS:-}"
+E2E_PORT="${E2E_PORT:-8081}"
+BASE="http://127.0.0.1:${E2E_PORT}"
+UPLOAD_DIR="$ROOT/uploads_test"
+
+export UPKEEP_TESTING=1 DB_HOST DB_PORT DB_NAME DB_USER DB_PASS
+
+abort() {
+  printf 'ABORT | %s\n' "$1" >&2
+  exit 2
+}
+
+# ============ Pemeriksaan keamanan (sebelum tulis/hapus apa pun) ============
+case "$DB_HOST" in
+  127.0.0.1|localhost|::1) ;;
+  *) abort "DB_HOST='$DB_HOST' bukan host lokal. Pengujian hanya boleh memakai MySQL lokal." ;;
+esac
+
+[ "$DB_NAME" = "db_upkeep_test" ] || abort "DB_NAME='$DB_NAME' ditolak. Pengujian hanya boleh memakai db_upkeep_test."
+
+[ "$UPLOAD_DIR" = "$ROOT/uploads_test" ] || abort "Folder upload pengujian tidak valid: $UPLOAD_DIR"
+
+command -v "$PHP_BIN" >/dev/null 2>&1 || abort "PHP tidak ditemukan: $PHP_BIN (set PHP_BIN)."
+command -v "$MYSQL_BIN" >/dev/null 2>&1 || abort "Klien mysql tidak ditemukan: $MYSQL_BIN (set MYSQL_BIN)."
+
+DIR="$(mktemp -d "${TMPDIR:-/tmp}/upkeep_e2e.XXXXXX")" || abort "Gagal membuat direktori sementara."
+if command -v cygpath >/dev/null 2>&1; then
+  WIN="$(cygpath -m "$DIR")"
+  ROOT_WIN="$(cygpath -m "$ROOT")"
+else
+  WIN="$DIR"
+  ROOT_WIN="$ROOT"
+fi
+
+SERVER_PID=""
+ISOLATED_OK=0
+cleanup() {
+  if [ -n "$SERVER_PID" ]; then
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+  fi
+  if [ "$ISOLATED_OK" = "1" ] && [ "$UPLOAD_DIR" = "$ROOT/uploads_test" ]; then
+    rm -rf "$UPLOAD_DIR"
+  fi
+  if [ -n "$DIR" ] && [ -d "$DIR" ]; then
+    rm -rf "$DIR"
+  fi
+}
+trap cleanup EXIT
+
+MYSQL=( "$MYSQL_BIN" --protocol=TCP -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" --default-character-set=utf8mb4 )
+if [ -n "$DB_PASS" ]; then
+  export MYSQL_PWD="$DB_PASS"
+fi
+
+# ============ Prasyarat: MySQL uji, reset database uji, server uji ============
+"${MYSQL[@]}" -e "SELECT 1;" >/dev/null 2>"$DIR/mysql.err" \
+  || abort "MySQL uji tidak dapat dihubungi di $DB_HOST:$DB_PORT. $(cat "$DIR/mysql.err")"
+
+# Hanya database uji (db_upkeep_test, sudah dicek di atas) yang di-reset.
+sed 's/db_upkeep/db_upkeep_test/g' "$ROOT/database.sql" | tr -d '\r' | "${MYSQL[@]}" >/dev/null 2>"$DIR/import.err" \
+  || abort "Gagal menyiapkan database uji db_upkeep_test. $(cat "$DIR/import.err")"
+
+DB_SEEN="$("$PHP_BIN" "$ROOT/tests/q.php" "SELECT DATABASE();" 2>"$DIR/preflight.err")" \
+  || abort "Validasi koneksi database uji gagal. $(cat "$DIR/preflight.err")"
+[ "$DB_SEEN" = "db_upkeep_test" ] || abort "Database aktif bukan db_upkeep_test (dapat: '$DB_SEEN')."
+
+USER_SEED="$("$PHP_BIN" "$ROOT/tests/q.php" "SELECT COUNT(*) FROM users WHERE email IN ('admin@kampus.test','mahasiswa@kampus.test');" 2>>"$DIR/preflight.err")" \
+  || abort "Query prasyarat gagal. $(cat "$DIR/preflight.err")"
+[ "$USER_SEED" = "2" ] || abort "Data awal database uji tidak lengkap (akun seed=$USER_SEED)."
+
+ISOLATED_OK=1
+rm -rf "$UPLOAD_DIR" && mkdir -p "$UPLOAD_DIR" || abort "Gagal menyiapkan folder upload pengujian."
+
+OP_BEFORE="$(ls -A uploads 2>/dev/null | sort | tr '\n' '|')"
+
+if curl -s --max-time 1 -o /dev/null "$BASE/index.php"; then
+  abort "Port $E2E_PORT sudah dipakai proses lain. Hentikan server itu atau set E2E_PORT ke port lain."
+fi
+
+"$PHP_BIN" -S "127.0.0.1:$E2E_PORT" -t "$ROOT_WIN" > "$DIR/server.log" 2>&1 &
+SERVER_PID=$!
+
+SERVER_READY=0
+for _ in $(seq 1 50); do
+  HTTP_SEEN="$(curl -s --max-time 1 -o /dev/null -w '%{http_code}' "$BASE/index.php" || true)"
+  if [ "$HTTP_SEEN" = "200" ]; then
+    SERVER_READY=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "$SERVER_READY" != "1" ]; then
+  cat "$DIR/server.log" >&2
+  abort "Server PHP uji gagal dimulai di $BASE."
+fi
 
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); printf 'PASS | %s\n' "$1"; }
@@ -59,12 +171,12 @@ S=$(curl -s -b "$DIR/jar_ud" -c "$DIR/jar_ud" -o "$DIR/reg1.html" -w "%{http_cod
   -L "$BASE/auth/register.php")
 check "Registrasi akun baru (redirect ke login)" "$S" "200"
 grep -qi "Registrasi berhasil" "$DIR/reg1.html" && ok "Pesan registrasi berhasil" || bad "Pesan registrasi berhasil" "tidak muncul"
-HASH=$(php tests/q.php "SELECT password FROM users WHERE email='budi.uji@kampus.test';")
+HASH=$("$PHP_BIN" tests/q.php "SELECT password FROM users WHERE email='budi.uji@kampus.test';")
 case "$HASH" in
   '$2y$'*|'$argon2'*) ok "Password tersimpan sebagai hash (bukan plaintext)" ;;
   *) bad "Password tersimpan sebagai hash" "nilai=$HASH" ;;
 esac
-check "Role akun baru adalah user" "$(php tests/q.php "SELECT role FROM users WHERE email='budi.uji@kampus.test';")" "user"
+check "Role akun baru adalah user" "$("$PHP_BIN" tests/q.php "SELECT role FROM users WHERE email='budi.uji@kampus.test';")" "user"
 
 # duplikat email
 code u2 "$BASE/auth/register.php" >/dev/null
@@ -131,8 +243,8 @@ check "User biasa tidak boleh membuka halaman admin" "$S" "302"
 # ============ D. Laporan ============
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
 TOK=$(token "$DIR/out.html")
-KAT=$(php tests/q.php "SELECT id FROM kategori ORDER BY id LIMIT 1;")
-LOK=$(php tests/q.php "SELECT id FROM lokasi ORDER BY id LIMIT 1;")
+KAT=$("$PHP_BIN" tests/q.php "SELECT id FROM kategori ORDER BY id LIMIT 1;")
+LOK=$("$PHP_BIN" tests/q.php "SELECT id FROM lokasi ORDER BY id LIMIT 1;")
 
 # foto valid (PNG 1x1)
 printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82' > "$DIR/foto.png"
@@ -144,10 +256,11 @@ S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/tambah_ok.html" -w "%{http_
   -F "foto=@$WIN/foto.png;type=image/png" -L -L "$BASE/dashboard/tambah_laporan.php")
 check "Buat laporan dengan foto valid" "$S" "200"
 grep -qi "Laporan berhasil dibuat" "$DIR/tambah_ok.html" && ok "Notifikasi laporan berhasil" || bad "Notifikasi laporan berhasil" "tidak muncul"
-NEWID=$(php tests/q.php "SELECT id FROM laporan WHERE judul='AC ruang uji tidak dingin' ORDER BY id DESC LIMIT 1;")
+NEWID=$("$PHP_BIN" tests/q.php "SELECT id FROM laporan WHERE judul='AC ruang uji tidak dingin' ORDER BY id DESC LIMIT 1;")
 check "Laporan tersimpan di database" "$([ -n "$NEWID" ] && echo yes)" "yes"
-check "Riwayat status awal tercatat" "$(php tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID AND status='dilaporkan';")" "1"
-check "Foto laporan tersimpan di folder uploads" "$(php tests/q.php "SELECT COUNT(*) FROM laporan WHERE id=$NEWID AND foto IS NOT NULL;")" "1"
+check "Riwayat status awal tercatat" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID AND status='dilaporkan';")" "1"
+NEWFOTO=$("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE id=$NEWID AND foto IS NOT NULL;")
+if [ -n "$NEWFOTO" ] && [ -f "$UPLOAD_DIR/$NEWFOTO" ]; then ok "Foto laporan tersimpan di folder uploads_test"; else bad "Foto laporan tersimpan di folder uploads_test" "berkas=$NEWFOTO"; fi
 
 # unggah file php
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
@@ -183,7 +296,7 @@ curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null \
   -F "csrf=$TOK" --form-string 'judul=<script>alert("xss")</script>Uji' -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
   -F "prioritas=rendah" --form-string 'deskripsi=Uji penyimpanan script pada judul dan deskripsi laporan pengguna.' \
   "$BASE/dashboard/tambah_laporan.php"
-XSSID=$(php tests/q.php "SELECT id FROM laporan WHERE judul LIKE '<script>%' ORDER BY id DESC LIMIT 1;")
+XSSID=$("$PHP_BIN" tests/q.php "SELECT id FROM laporan WHERE judul LIKE '<script>%' ORDER BY id DESC LIMIT 1;")
 curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/xss.html" "$BASE/dashboard/detail.php?id=$XSSID"
 nothas "Judul berisi script di-escape saat ditampilkan" "$DIR/xss.html" '<script>alert("xss")</script>'
 has "Judul XSS tampil sebagai teks ter-escape" "$DIR/xss.html" "&lt;script&gt;"
@@ -218,7 +331,7 @@ S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/status_user.html" -w "%{htt
   --data-urlencode "status=selesai" --data-urlencode "catatan_admin=diubah user" \
   "$BASE/dashboard/detail.php?id=$NEWID")
 check "User biasa tidak bisa mengubah status" "$S" "302"
-check "Status laporan tidak berubah oleh user" "$(php tests/q.php "SELECT status FROM laporan WHERE id=$NEWID;")" "dilaporkan"
+check "Status laporan tidak berubah oleh user" "$("$PHP_BIN" tests/q.php "SELECT status FROM laporan WHERE id=$NEWID;")" "dilaporkan"
 
 # CSRF
 S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/csrf.html" -w "%{http_code}" \
@@ -243,10 +356,10 @@ S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/status_admin.html" -w "%{ht
   --data-urlencode "status=diproses" --data-urlencode "catatan_admin=Teknisi sudah mengecek unit AC." \
   "$BASE/dashboard/detail.php?id=$NEWID")
 check "Admin dapat mengubah status" "$S" "302"
-check "Status laporan tersimpan (diproses)" "$(php tests/q.php "SELECT status FROM laporan WHERE id=$NEWID;")" "diproses"
-check "Catatan admin tersimpan" "$(php tests/q.php "SELECT catatan_admin FROM laporan WHERE id=$NEWID;")" "Teknisi sudah mengecek unit AC."
-check "Timeline bertambah (2 riwayat)" "$(php tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID;")" "2"
-check "Riwayat mencatat admin pelaku" "$(php tests/q.php "SELECT user_id FROM riwayat_status WHERE laporan_id=$NEWID ORDER BY id DESC LIMIT 1;")" "1"
+check "Status laporan tersimpan (diproses)" "$("$PHP_BIN" tests/q.php "SELECT status FROM laporan WHERE id=$NEWID;")" "diproses"
+check "Catatan admin tersimpan" "$("$PHP_BIN" tests/q.php "SELECT catatan_admin FROM laporan WHERE id=$NEWID;")" "Teknisi sudah mengecek unit AC."
+check "Timeline bertambah (2 riwayat)" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID;")" "2"
+check "Riwayat mencatat admin pelaku" "$("$PHP_BIN" tests/q.php "SELECT user_id FROM riwayat_status WHERE laporan_id=$NEWID ORDER BY id DESC LIMIT 1;")" "1"
 code a "$BASE/dashboard/detail.php?id=$NEWID" >/dev/null
 has "Timeline detail menampilkan catatan admin" "$DIR/out.html" "Teknisi sudah mengecek unit AC."
 
@@ -263,41 +376,41 @@ TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/kat_add.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=tambah" --data-urlencode "nama=Kategori Uji" \
   "$BASE/dashboard/kategori.php"
-check "Tambah kategori" "$(php tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama='Kategori Uji';")" "1"
-KID=$(php tests/q.php "SELECT id FROM kategori WHERE nama='Kategori Uji';")
+check "Tambah kategori" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama='Kategori Uji';")" "1"
+KID=$("$PHP_BIN" tests/q.php "SELECT id FROM kategori WHERE nama='Kategori Uji';")
 : # token tetap
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/kat_edit.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=edit" --data-urlencode "id=$KID" \
   --data-urlencode "nama=Kategori Uji Edit" "$BASE/dashboard/kategori.php"
-check "Edit kategori" "$(php tests/q.php "SELECT nama FROM kategori WHERE id=$KID;")" "Kategori Uji Edit"
+check "Edit kategori" "$("$PHP_BIN" tests/q.php "SELECT nama FROM kategori WHERE id=$KID;")" "Kategori Uji Edit"
 : # token tetap
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/kat_dup.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=tambah" --data-urlencode "nama=Kategori Uji Edit" \
   "$BASE/dashboard/kategori.php"
-check "Duplikasi kategori ditolak (tidak tersimpan)" "$(php tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama='Kategori Uji Edit';")" "1"
+check "Duplikasi kategori ditolak (tidak tersimpan)" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama='Kategori Uji Edit';")" "1"
 : # token tetap
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/kat_del_used.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=hapus" --data-urlencode "id=$KAT" \
   "$BASE/dashboard/kategori.php"
-check "Kategori yang dipakai laporan tidak terhapus" "$(php tests/q.php "SELECT COUNT(*) FROM kategori WHERE id=$KAT;")" "1"
+check "Kategori yang dipakai laporan tidak terhapus" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE id=$KAT;")" "1"
 : # token tetap
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/kat_del.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=hapus" --data-urlencode "id=$KID" \
   "$BASE/dashboard/kategori.php"
-check "Hapus kategori tak terpakai" "$(php tests/q.php "SELECT COUNT(*) FROM kategori WHERE id=$KID;")" "0"
+check "Hapus kategori tak terpakai" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE id=$KID;")" "0"
 
 code a "$BASE/dashboard/lokasi.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/lok_add.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=tambah" --data-urlencode "nama=Lokasi Uji" \
   "$BASE/dashboard/lokasi.php"
-check "Tambah lokasi" "$(php tests/q.php "SELECT COUNT(*) FROM lokasi WHERE nama='Lokasi Uji';")" "1"
-LID=$(php tests/q.php "SELECT id FROM lokasi WHERE nama='Lokasi Uji';")
+check "Tambah lokasi" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM lokasi WHERE nama='Lokasi Uji';")" "1"
+LID=$("$PHP_BIN" tests/q.php "SELECT id FROM lokasi WHERE nama='Lokasi Uji';")
 : # token tetap
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o /dev/null \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=hapus" --data-urlencode "id=$LID" \
   "$BASE/dashboard/lokasi.php"
-check "Hapus lokasi" "$(php tests/q.php "SELECT COUNT(*) FROM lokasi WHERE id=$LID;")" "0"
+check "Hapus lokasi" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM lokasi WHERE id=$LID;")" "0"
 
 # import
 code a "$BASE/dashboard/import.php" >/dev/null
@@ -305,15 +418,17 @@ TOK=$(token "$DIR/out.html")
 S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/import.html" -w "%{http_code}" -H "Content-Type: application/json" \
   -H "X-CSRF-Token: $TOK" \
   -d '{"jenis":"kategori","baris":["Import Uji A","Import Uji B"]}' "$BASE/dashboard/import.php")
-check "Import kategori baru" "$(php tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama IN ('Import Uji A','Import Uji B');")" "2"
+check "Import kategori baru" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama IN ('Import Uji A','Import Uji B');")" "2"
 S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/import2.html" -w "%{http_code}" -H "Content-Type: application/json" \
   -H "X-CSRF-Token: $TOK" \
   -d '{"jenis":"kategori","baris":["Import Uji A"]}' "$BASE/dashboard/import.php")
 check "Import duplikat dilewati tanpa error" "$S" "200"
 grep -q '"dilewati":1' "$DIR/import2.html" && ok "Import melaporkan baris dilewati" || bad "Import melaporkan baris dilewati" "$(cat "$DIR/import2.html")"
 
-# rekap
-S=$(code a "$BASE/dashboard/rekap.php?mulai=2026-12-01&akhir=2026-12-31"); check "Halaman rekap dapat dibuka" "$S" "200"
+# rekap (periode bulan berjalan agar pengujian tetap berlaku di bulan lain)
+MULAI="$(date +%Y-%m-01)"
+AKHIR="$(date -d "$MULAI +1 month -1 day" +%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)"
+S=$(code a "$BASE/dashboard/rekap.php?mulai=$MULAI&akhir=$AKHIR"); check "Halaman rekap dapat dibuka" "$S" "200"
 has "Rekap memuat data laporan nyata" "$DIR/out.html" "AC ruang uji tidak dingin"
 
 # ============ F. Profil ============
@@ -323,10 +438,10 @@ curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/profil.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=update_profil" \
   --data-urlencode "nama=Budi Uji Baru" --data-urlencode "email=budi.uji@kampus.test" \
   "$BASE/dashboard/profil.php"
-check "Update nama profil" "$(php tests/q.php "SELECT nama FROM users WHERE email='budi.uji@kampus.test';")" "Budi Uji Baru"
-check "Email duplikat ditolak profil" "$(php tests/q.php "SELECT COUNT(*) FROM users WHERE email='budi.uji@kampus.test';")" "1"
+check "Update nama profil" "$("$PHP_BIN" tests/q.php "SELECT nama FROM users WHERE email='budi.uji@kampus.test';")" "Budi Uji Baru"
+check "Email duplikat ditolak profil" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM users WHERE email='budi.uji@kampus.test';")" "1"
 : # token tetap
-HASH_SEBELUM=$(php tests/q.php "SELECT password FROM users WHERE email='budi.uji@kampus.test';")
+HASH_SEBELUM=$("$PHP_BIN" tests/q.php "SELECT password FROM users WHERE email='budi.uji@kampus.test';")
 curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/pass_salah.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=ganti_password" \
   --data-urlencode "password_lama=SalahSekali1" --data-urlencode "password_baru=RahasiaBaru1" \
@@ -337,7 +452,7 @@ curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/pass_ok.html" \
   --data-urlencode "csrf=$TOK" --data-urlencode "aksi=ganti_password" \
   --data-urlencode "password_lama=Rahasia123" --data-urlencode "password_baru=RahasiaBaru1" \
   --data-urlencode "konfirmasi_password=RahasiaBaru1" "$BASE/dashboard/profil.php"
-HASH_SESUDAH=$(php tests/q.php "SELECT password FROM users WHERE email='budi.uji@kampus.test';")
+HASH_SESUDAH=$("$PHP_BIN" tests/q.php "SELECT password FROM users WHERE email='budi.uji@kampus.test';")
 if [ -n "$HASH_SEBELUM" ] && [ "$HASH_SEBELUM" != "$HASH_SESUDAH" ]; then ok "Hash password berubah di database"; else bad "Hash password berubah di database" "hash tidak berubah"; fi
 case "$HASH_SESUDAH" in
   '$2y$'*) ok "Password baru tersimpan sebagai hash bcrypt" ;;
@@ -360,7 +475,7 @@ curl -s -b "$DIR/jar_u4" -c "$DIR/jar_u4" -o "$DIR/login_lama.html" \
 has "Login dengan password lama gagal" "$DIR/login_lama.html" "Email atau password salah"
 
 # akses laporan user lain
-php -r 'require "koneksi.php"; $s=$pdo->prepare("INSERT IGNORE INTO users (nama,email,password,role,tipe,no_induk,unit) VALUES (?,?,?,?,?,?,?)"); $s->execute(["Orang Lain","lain@kampus.test",password_hash("admin123",PASSWORD_DEFAULT),"user","mahasiswa","20249999","-"]);'
+"$PHP_BIN" -r 'require "koneksi.php"; $s=$pdo->prepare("INSERT IGNORE INTO users (nama,email,password,role,tipe,no_induk,unit) VALUES (?,?,?,?,?,?,?)"); $s->execute(["Orang Lain","lain@kampus.test",password_hash("admin123",PASSWORD_DEFAULT),"user","mahasiswa","20249999","-"]);'
 code o "$BASE/auth/login.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_o" -c "$DIR/jar_o" -o /dev/null --data-urlencode "csrf=$TOK" \
@@ -381,17 +496,16 @@ check "Logout mengalihkan ke login (302)" "$S" "302"
 S=$(code u3 "$BASE/dashboard/dashboard.php")
 check "Setelah logout dashboard dialihkan" "$S" "302"
 
-
 # ============ F2. Edit, hapus, foto selesai, import tidak valid ============
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null   -F "csrf=$TOK" -F "judul=Laporan untuk diedit" -F "kategori_id=$KAT" -F "lokasi_id=$LOK"   -F "prioritas=sedang" -F "deskripsi=Laporan ini dibuat khusus untuk menguji fitur edit laporan pelapor."   -L "$BASE/dashboard/tambah_laporan.php"
-EID=$(php tests/q.php "SELECT id FROM laporan WHERE judul='Laporan untuk diedit' ORDER BY id DESC LIMIT 1;")
+EID=$("$PHP_BIN" tests/q.php "SELECT id FROM laporan WHERE judul='Laporan untuk diedit' ORDER BY id DESC LIMIT 1;")
 code u "$BASE/dashboard/edit.php?id=$EID" >/dev/null
 has "Halaman edit laporan milik sendiri" "$DIR/out.html" "Edit Laporan"
 TOK=$(token "$DIR/out.html")
 S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/edit_ok.html" -w "%{http_code}"   -F "csrf=$TOK" -F "id=$EID" -F "judul=Judul laporan setelah diedit"   -F "kategori_id=$KAT" -F "lokasi_id=$LOK" -F "prioritas=sedang"   -F "deskripsi=Deskripsi laporan sudah diperbarui melalui halaman edit milik pelapor."   "$BASE/dashboard/edit.php?id=$EID")
-check "Edit laporan sendiri tersimpan" "$(php tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "Judul laporan setelah diedit"
+check "Edit laporan sendiri tersimpan" "$("$PHP_BIN" tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "Judul laporan setelah diedit"
 
 # admin unggah foto hasil perbaikan
 code a "$BASE/dashboard/detail.php?id=$NEWID" >/dev/null
@@ -400,10 +514,10 @@ S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/selesai_upload.html" -w "%{
   -F "csrf=$TOK" -F "id=$NEWID" -F "status=selesai" -F "catatan_admin=Kompresor sudah diganti dan AC dingin kembali." \
   -F "foto_selesai=@$WIN/foto.png;type=image/png" "$BASE/dashboard/detail.php?id=$NEWID")
 check "Admin menyelesaikan laporan dengan foto" "$S" "302"
-check "Status akhir selesai" "$(php tests/q.php "SELECT status FROM laporan WHERE id=$NEWID;")" "selesai"
-FOTOSELESAI=$(php tests/q.php "SELECT foto_selesai FROM laporan WHERE id=$NEWID;")
-if [ -n "$FOTOSELESAI" ] && [ -f "uploads/$FOTOSELESAI" ]; then ok "Foto hasil perbaikan tersimpan di uploads/"; else bad "Foto hasil perbaikan tersimpan" "berkas=$FOTOSELESAI"; fi
-check "Timeline bertambah setelah selesai (3 entri)" "$(php tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID;")" "3"
+check "Status akhir selesai" "$("$PHP_BIN" tests/q.php "SELECT status FROM laporan WHERE id=$NEWID;")" "selesai"
+FOTOSELESAI=$("$PHP_BIN" tests/q.php "SELECT foto_selesai FROM laporan WHERE id=$NEWID;")
+if [ -n "$FOTOSELESAI" ] && [ -f "$UPLOAD_DIR/$FOTOSELESAI" ]; then ok "Foto hasil perbaikan tersimpan di uploads_test/"; else bad "Foto hasil perbaikan tersimpan" "berkas=$FOTOSELESAI"; fi
+check "Timeline bertambah setelah selesai (3 entri)" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID;")" "3"
 
 # buat laporan kedua lalu hapus sebagai pemilik
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
@@ -412,15 +526,15 @@ curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null \
   -F "csrf=$TOK" -F "judul=Laporan untuk dihapus" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
   -F "prioritas=rendah" -F "deskripsi=Laporan ini dibuat khusus untuk menguji fitur pembatalan laporan." \
   -F "foto=@$WIN/foto.png;type=image/png" -L "$BASE/dashboard/tambah_laporan.php"
-HID=$(php tests/q.php "SELECT id FROM laporan WHERE judul='Laporan untuk dihapus' ORDER BY id DESC LIMIT 1;")
-HFOTO=$(php tests/q.php "SELECT foto FROM laporan WHERE id=$HID;")
+HID=$("$PHP_BIN" tests/q.php "SELECT id FROM laporan WHERE judul='Laporan untuk dihapus' ORDER BY id DESC LIMIT 1;")
+HFOTO=$("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE id=$HID;")
 code u "$BASE/dashboard/laporan.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --data-urlencode "csrf=$TOK" \
   --data-urlencode "id=$HID" "$BASE/dashboard/hapus.php")
 check "Pelapor menghapus laporan miliknya" "$S" "302"
-check "Laporan terhapus dari database" "$(php tests/q.php "SELECT COUNT(*) FROM laporan WHERE id=$HID;")" "0"
-if [ -n "$HFOTO" ] && [ ! -f "uploads/$HFOTO" ]; then ok "Foto laporan ikut terhapus dari uploads/"; else bad "Foto laporan ikut terhapus" "berkas=$HFOTO"; fi
+check "Laporan terhapus dari database" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM laporan WHERE id=$HID;")" "0"
+if [ -n "$HFOTO" ] && [ ! -f "$UPLOAD_DIR/$HFOTO" ]; then ok "Foto laporan ikut terhapus dari uploads_test/"; else bad "Foto laporan ikut terhapus" "berkas=$HFOTO"; fi
 
 # hapus tanpa CSRF ditolak
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
@@ -429,26 +543,26 @@ curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null \
   -F "csrf=$TOK" -F "judul=Laporan uji csrf hapus" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
   -F "prioritas=rendah" -F "deskripsi=Laporan ini dibuat untuk menguji token CSRF pada proses hapus." \
   -L "$BASE/dashboard/tambah_laporan.php"
-HID2=$(php tests/q.php "SELECT id FROM laporan WHERE judul='Laporan uji csrf hapus' ORDER BY id DESC LIMIT 1;")
+HID2=$("$PHP_BIN" tests/q.php "SELECT id FROM laporan WHERE judul='Laporan uji csrf hapus' ORDER BY id DESC LIMIT 1;")
 S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --data-urlencode "id=$HID2" "$BASE/dashboard/hapus.php")
 check "Hapus tanpa CSRF ditolak (403)" "$S" "403"
-check "Laporan tidak terhapus tanpa CSRF" "$(php tests/q.php "SELECT COUNT(*) FROM laporan WHERE id=$HID2;")" "1"
+check "Laporan tidak terhapus tanpa CSRF" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM laporan WHERE id=$HID2;")" "1"
 
 # import data tidak valid
 code a "$BASE/dashboard/import.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/import_invalid.html" -H "Content-Type: application/json" -H "X-CSRF-Token: $TOK" \
   -d '{"jenis":"kategori","baris":["", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]}' "$BASE/dashboard/import.php"
-check "Import baris tidak valid tidak menambah data" "$(php tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama LIKE 'AAAA%';")" "0"
+check "Import baris tidak valid tidak menambah data" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama LIKE 'AAAA%';")" "0"
 grep -q '"berhasil":0' "$DIR/import_invalid.html" && ok "Import melaporkan 0 baris berhasil" || bad "Import melaporkan 0 berhasil" "$(cat "$DIR/import_invalid.html")"
 
-# bersihkan foto uji
-for f in $(php tests/q.php "SELECT foto FROM laporan WHERE foto IS NOT NULL UNION SELECT foto_selesai FROM laporan WHERE foto_selesai IS NOT NULL;"); do
-  [ -f "uploads/$f" ] && rm -f "uploads/$f"
+# bersihkan foto uji (hanya di folder uji)
+for f in $("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE foto IS NOT NULL UNION SELECT foto_selesai FROM laporan WHERE foto_selesai IS NOT NULL;"); do
+  [ -f "$UPLOAD_DIR/$f" ] && rm -f "$UPLOAD_DIR/$f"
 done
 
 # ============ G. Transaksi & rollback ============
-ROLL=$(php -r '
+ROLL=$("$PHP_BIN" -r '
 require "koneksi.php";
 $before = (int) $pdo->query("SELECT COUNT(*) FROM laporan")->fetchColumn();
 $pdo->beginTransaction();
@@ -462,5 +576,17 @@ echo $before === $after ? "rollback-ok" : "rollback-gagal:$before:$after";
 ')
 check "Rollback transaksi menghapus data gagal" "$ROLL" "rollback-ok"
 
+# ============ H. Isolasi folder operasional ============
+OP_AFTER="$(ls -A uploads 2>/dev/null | sort | tr '\n' '|')"
+check "Folder uploads/ operasional tidak berubah" "$OP_AFTER" "$OP_BEFORE"
+
+if [ "${E2E_SELF_TEST_FAIL:-0}" = "1" ]; then
+  bad "Kontrol negatif (E2E_SELF_TEST_FAIL=1)" "kegagalan yang disengaja untuk menguji exit code"
+fi
+
 echo "----------------------------------------"
-echo "TOTAL PASS=$PASS FAIL=$FAIL"
+echo "TOTAL PASS=$PASS FAIL=$FAIL SKIPPED=0"
+if [ "$FAIL" -gt 0 ]; then
+  exit 1
+fi
+exit 0

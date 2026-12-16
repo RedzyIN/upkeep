@@ -286,8 +286,8 @@ $inp = "w-full rounded-md border border-black/20 bg-white px-3 py-2.5 text-sm fo
         <div>
           <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Foto laporan</p>
           <?php if (!empty($laporan["foto"])): ?>
-            <a href="<?= e(BASE_URL . "uploads/" . rawurlencode($laporan["foto"])) ?>" target="_blank" rel="noopener" class="block overflow-hidden rounded-lg border border-black/10">
-              <img src="<?= e(BASE_URL . "uploads/" . rawurlencode($laporan["foto"])) ?>" alt="Foto laporan <?= e($laporan["judul"]) ?>" class="h-48 w-full object-cover">
+            <a href="<?= e(urlUpload($laporan["foto"])) ?>" target="_blank" rel="noopener" class="block overflow-hidden rounded-lg border border-black/10">
+              <img src="<?= e(urlUpload($laporan["foto"])) ?>" alt="Foto laporan <?= e($laporan["judul"]) ?>" class="h-48 w-full object-cover">
             </a>
           <?php else: ?>
             <p class="rounded-lg border border-dashed border-black/15 p-6 text-center text-sm text-slate-500">Tidak ada foto laporan.</p>
@@ -297,8 +297,8 @@ $inp = "w-full rounded-md border border-black/20 bg-white px-3 py-2.5 text-sm fo
         <div>
           <p class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Foto hasil perbaikan</p>
           <?php if (!empty($laporan["foto_selesai"])): ?>
-            <a href="<?= e(BASE_URL . "uploads/" . rawurlencode($laporan["foto_selesai"])) ?>" target="_blank" rel="noopener" class="block overflow-hidden rounded-lg border border-black/10">
-              <img src="<?= e(BASE_URL . "uploads/" . rawurlencode($laporan["foto_selesai"])) ?>" alt="Foto hasil perbaikan <?= e($laporan["judul"]) ?>" class="h-48 w-full object-cover">
+            <a href="<?= e(urlUpload($laporan["foto_selesai"])) ?>" target="_blank" rel="noopener" class="block overflow-hidden rounded-lg border border-black/10">
+              <img src="<?= e(urlUpload($laporan["foto_selesai"])) ?>" alt="Foto hasil perbaikan <?= e($laporan["judul"]) ?>" class="h-48 w-full object-cover">
             </a>
           <?php else: ?>
             <p class="rounded-lg border border-dashed border-black/15 p-6 text-center text-sm text-slate-500">Belum ada foto hasil perbaikan.</p>

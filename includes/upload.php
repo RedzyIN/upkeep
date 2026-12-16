@@ -49,14 +49,14 @@ function uploadFoto(array $file, string $prefix = "foto"): array
     $prefix = preg_replace('/[^a-z0-9_-]/i', '', $prefix) ?: "foto";
     $nama   = $prefix . "_" . bin2hex(random_bytes(8)) . "." . $ext;
 
-    $folder = __DIR__ . "/../uploads/";
+    $folder = folderUpload();
 
     if (!is_dir($folder) || !is_writable($folder)) {
-        return [false, "Folder uploads/ tidak ditemukan atau tidak dapat ditulisi."];
+        return [false, "Folder upload tidak ditemukan atau tidak dapat ditulisi."];
     }
 
     if (!move_uploaded_file($file["tmp_name"], $folder . $nama)) {
-        return [false, "Foto gagal disimpan. Periksa izin folder uploads/."];
+        return [false, "Foto gagal disimpan. Periksa izin folder upload."];
     }
 
     return [true, $nama];
