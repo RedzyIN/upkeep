@@ -143,8 +143,8 @@ upkeep/
 ├── assets/js/                 # JavaScript per halaman
 ├── data/                      # data_unm.php (fakultas/jurusan), dummy.php (nonaktif)
 ├── uploads/                   # Foto unggahan (akses langsung ditolak)
-├── uploads_test/              # Foto pengujian (dibuat/dibersihkan e2e, diabaikan Git)
-└── tests/                     # Uji end-to-end (bash + PHP), reset & uji instalasi DB
+├── uploads_test/              # Foto pengujian + .htaccess pelindung (isi diabaikan Git)
+└── tests/                     # Uji end-to-end, Apache, reset & uji instalasi DB
 ```
 
 ## 5. Persyaratan
@@ -358,6 +358,7 @@ Aturan akses:
 | PHP CLI | 8.3.37 (Windows, Laragon) |
 | Ekstensi PHP | `pdo_mysql`, `fileinfo`, `mbstring`, `session`, `json`, `openssl` |
 | Database | MySQL 8.4.3 (instance sementara di `127.0.0.1:3307`) |
+| Web server Apache | Apache 2.4.71 (Win64, Laragon) + mod_php PHP 8.3.37, `AllowOverride All` |
 | Alat bantu | Git Bash, `curl`, klien `mysql` |
 | Sintaks PHP | 37 file diperiksa dengan `php -l`, 0 error |
 
@@ -400,10 +401,27 @@ php tests/password_input_test.php
 php tests/session_security_test.php
 ```
 
+Uji perlindungan akses langsung folder `uploads/` dan `uploads_test/`
+melalui Apache (`mod_php`) dengan foto nyata yang diunggah lewat Apache:
+
+```bash
+HTTPD_BIN=/path/ke/httpd.exe PHP_BIN=/path/ke/php.exe \
+MYSQL_BIN=/path/ke/mysql DB_PORT=3307 bash tests/apache_upload_test.sh
+```
+
+Skrip membuat konfigurasi Apache sementara (port default `8099`, dapat
+diubah lewat `APACHE_TEST_PORT`) dan memakai database uji `db_upkeep_test`.
+Skrip memeriksa: aplikasi berjalan di Apache, unggah foto nyata ke
+`uploads_test/`, akses langsung ke `uploads/` dan `uploads_test/` ditolak
+(403) termasuk saat sudah login, endpoint foto mengizinkan pemilik dan
+admin (200), menolak pengguna lain (403) dan tamu (302), serta aturan
+`.htaccess` tetap terpasang setelah cleanup dan pembuatan ulang folder uji.
+
 ### Menjalankan aplikasi dalam mode pengujian
 
 ```bash
 mkdir -p uploads_test
+cp uploads/.htaccess uploads_test/.htaccess
 UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8081 -t . router.php
 ```
 
@@ -475,10 +493,13 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
    `php -S 127.0.0.1:$E2E_PORT -t . router.php` dengan environment variable
    pengujian yang sama dengan perintah CLI. Router memblokir akses langsung
    ke `uploads/` dan `uploads_test/`.
-6. **Foto terisolasi.** Semua unggahan pengujian masuk ke `uploads_test/`
-   (masuk `.gitignore`). Skrip membandingkan isi `uploads/` sebelum dan
-   sesudah pengujian; perubahan pada folder operasional membuat test gagal.
-   Pembersihan hanya menghapus `uploads_test/` dan direktori sementara.
+6. **Foto terisolasi dan terlindungi.** Semua unggahan pengujian masuk ke
+   `uploads_test/` (isinya diabaikan `.gitignore`, kecuali
+   `uploads_test/.htaccess` yang ter-track Git). Sebelum pengujian,
+   `uploads_test/.htaccess` disalin dari `uploads/.htaccess`; cleanup hanya
+   menghapus isi folder uji dan mempertahankan `.htaccess`. Skrip
+   membandingkan isi `uploads/` sebelum dan sesudah pengujian; perubahan pada
+   folder operasional membuat test gagal.
 7. **Tidak menyentuh database operasional.** Tidak ada kredensial yang
    ditulis ke repository. `config.local.php` dan `koneksi.php` tetap
    diabaikan Git.
@@ -493,11 +514,12 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
 
 ### Hasil pengujian aktual
 
-Dijalankan pada 16 Desember 2026 dengan MySQL 8.4.3 dan PHP 8.3.37:
+Dijalankan pada 16–17 Desember 2026 dengan MySQL 8.4.3, PHP 8.3.37, dan Apache 2.4.71 (uji Apache):
 
 | Skenario | Total | PASS | FAIL | SKIPPED | Exit code |
 |---|---|---|---|---|---|
-| `tests/e2e.sh` (baseline + UPK-003/004/005) | 144 | 144 | 0 | 0 | 0 |
+| `tests/e2e.sh` (baseline + UPK-003/004/005 + .htaccess uploads_test) | 148 | 148 | 0 | 0 | 0 |
+| `tests/apache_upload_test.sh` (Apache 2.4.71 + mod_php, foto nyata) | 21 | 21 | 0 | 0 | 0 |
 | `tests/db_install_test.sh` (UPK-002/003 + REV-009/010 + login_attempts) | 39 | 39 | 0 | 0 | 0 |
 | `tests/password_input_test.php` (REV-011) | 5 | 5 | 0 | 0 | 0 |
 | `tests/session_security_test.php` (UPK-005) | 11 | 11 | 0 | 0 | 0 |
@@ -518,7 +540,10 @@ password hash, input password tersembunyi Windows/POSIX, fallback aman bila
 penyembunyian tidak tersedia, authorization foto laporan (pemilik, admin,
 pengguna lain, tamu, path traversal, URL langsung), kompatibilitas foto
 lama, cookie session (HttpOnly, SameSite, Secure, strict mode), rate
-limiting login lintas session, serta logout POST dengan CSRF.
+limiting login lintas session, logout POST dengan CSRF, serta perlindungan
+akses langsung `uploads/` dan `uploads_test/` melalui Apache dengan foto
+nyata (pemilik, admin, pengguna lain, tamu, cleanup, dan pembuatan ulang
+folder uji).
 
 ### Hasil pengujian utama
 
@@ -529,6 +554,7 @@ limiting login lintas session, serta logout POST dengan CSRF.
 | Registrasi | PASS | Hash bcrypt, role `user`, email duplikat ditolak |
 | Logout | PASS | POST + CSRF; GET ditolak; session & cookie dihapus |
 | Foto laporan | PASS | Pemilik/admin boleh; tamu/pengguna lain/URL langsung ditolak |
+| Apache foto | PASS | `uploads/` & `uploads_test/` 403; endpoint pemilik/admin 200, pengguna lain 403, tamu 302 |
 | Session cookie | PASS | HttpOnly, SameSite=Lax, Secure saat HTTPS, strict mode |
 | Rate limit login | PASS | 5 gagal/15 menit per email+IP; lintas session; pulih setelah jendela lewat |
 | Akses dashboard tanpa login | PASS | Dialihkan ke `auth/login.php` |
@@ -579,9 +605,11 @@ sumber export.
   file diacak, ekstensi mengikuti MIME.
 - Foto tidak diakses langsung dari folder penyimpanan. Endpoint
   `dashboard/foto.php` memeriksa login, kepemilikan/role, ID laporan, nama
-  file, dan path sebelum menyajikan file. Akses langsung ke `uploads/` dan
-  `uploads_test/` ditolak oleh `router.php` (PHP built-in server) dan
-  `uploads/.htaccess` (Apache).
+  file, dan path sebelum menyajikan file. Akses langsung ditolak oleh
+  `router.php` (PHP built-in server) dan `.htaccess` di kedua folder
+  (`uploads/.htaccess` dan `uploads_test/.htaccess`) pada Apache.
+  `uploads_test/.htaccess` ter-track Git dan dipasang ulang setiap persiapan
+  folder uji.
 - Validasi ID dengan `filter_var(..., FILTER_VALIDATE_INT)`.
 - Operasi `laporan` + `riwayat_status` memakai transaksi dan rollback.
 - Error database dicatat ke `error_log`, tidak ditampilkan ke pengguna.
@@ -599,11 +627,17 @@ sumber export.
 - Belum ada verifikasi email, lupa password, manajemen pengguna, atau rating
   kepuasan pelapor.
 - Kolom `users.status` belum ada, sehingga penonaktifan akun belum didukung.
-- Kompatibilitas hosting diuji dengan Apache/PHP CLI di Windows (XAMPP dan
-  Laragon). Konfigurasi Nginx tidak disertakan.
-- `uploads/.htaccess` hanya berlaku di Apache; untuk Nginx tambahkan aturan
-  agar `/uploads/` dan `/uploads_test/` ditolak langsung. Untuk `php -S`,
-  jalankan dengan `router.php` seperti di dokumentasi.
+- Perlindungan langsung folder upload melalui Apache terverifikasi dengan
+  Apache 2.4.71 + `mod_php` di Windows/Laragon melalui
+  `tests/apache_upload_test.sh`. Apache harus mengizinkan `.htaccess`
+  (`AllowOverride All` atau minimal `AuthConfig`). Konfigurasi Nginx tidak
+  disertakan; untuk Nginx tambahkan aturan agar `/uploads/` dan
+  `/uploads_test/` ditolak langsung.
+- Untuk `php -S`, jalankan dengan `router.php` seperti di dokumentasi;
+  tanpa router, server bawaan PHP dapat menyajikan file statis langsung.
+- Jika folder `uploads_test/` dihapus manual, pulihkan dengan `git checkout`
+  atau salin `uploads/.htaccess` ke `uploads_test/.htaccess` sebelum
+  menjalankannya di Apache.
 - Belum ada framework unit test; pengujian berupa end-to-end HTTP dan
   skrip uji CLI (session, password, instalasi database).
 

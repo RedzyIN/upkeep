@@ -50,6 +50,23 @@ abort() {
   exit 2
 }
 
+# Folder uploads_test selalu dilindungi .htaccess yang sama dengan uploads/.
+# Cleanup hanya menghapus isi folder uji dan mempertahankan .htaccess.
+siapkan_upload_test() {
+  mkdir -p "$UPLOAD_DIR" || abort "Gagal membuat folder upload pengujian."
+  cp "$ROOT/uploads/.htaccess" "$UPLOAD_DIR/.htaccess" \
+    || abort "Gagal memasang .htaccess pelindung di folder upload pengujian."
+}
+
+bersihkan_upload_test() {
+  [ -d "$UPLOAD_DIR" ] || return 0
+  for f in "$UPLOAD_DIR"/* "$UPLOAD_DIR"/.[!.]* "$UPLOAD_DIR"/..?*; do
+    [ -e "$f" ] || continue
+    [ "$f" = "$UPLOAD_DIR/.htaccess" ] && continue
+    rm -rf "$f"
+  done
+}
+
 # ============ Pemeriksaan keamanan (sebelum tulis/hapus apa pun) ============
 case "$DB_HOST" in
   127.0.0.1|localhost|::1) ;;
@@ -80,7 +97,10 @@ cleanup() {
     wait "$SERVER_PID" 2>/dev/null || true
   fi
   if [ "$ISOLATED_OK" = "1" ] && [ "$UPLOAD_DIR" = "$ROOT/uploads_test" ]; then
-    rm -rf "$UPLOAD_DIR"
+    bersihkan_upload_test
+    if [ ! -f "$UPLOAD_DIR/.htaccess" ]; then
+      siapkan_upload_test
+    fi
   fi
   if [ -n "$DIR" ] && [ -d "$DIR" ]; then
     rm -rf "$DIR"
@@ -128,7 +148,8 @@ USER_SEED="$("$PHP_BIN" "$ROOT/tests/q.php" "SELECT COUNT(*) FROM users WHERE em
 [ "$USER_SEED" = "2" ] || abort "Data awal database uji tidak lengkap (akun seed=$USER_SEED)."
 
 ISOLATED_OK=1
-rm -rf "$UPLOAD_DIR" && mkdir -p "$UPLOAD_DIR" || abort "Gagal menyiapkan folder upload pengujian."
+bersihkan_upload_test
+siapkan_upload_test
 
 OP_BEFORE="$(ls -A uploads 2>/dev/null | sort | tr '\n' '|')"
 
@@ -363,6 +384,14 @@ check "Pengunjung tanpa login tidak dapat mengakses foto" "$S" "302"
 
 S=$(code u "$BASE/uploads_test/$NEWFOTO")
 check "URL langsung ke folder penyimpanan ditolak (403)" "$S" "403"
+
+if cmp -s "$ROOT/uploads/.htaccess" "$UPLOAD_DIR/.htaccess"; then
+  ok "Aturan .htaccess uploads_test terpasang dan sama dengan uploads/.htaccess"
+else
+  bad "Aturan .htaccess uploads_test terpasang dan sama dengan uploads/.htaccess" "berkas berbeda atau tidak ada"
+fi
+has "Aturan .htaccess uploads menolak akses langsung" "$ROOT/uploads/.htaccess" "Require all denied"
+has "Aturan .htaccess uploads_test menolak akses langsung" "$UPLOAD_DIR/.htaccess" "Require all denied"
 
 S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
   --data-urlencode "id=abc" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
@@ -790,6 +819,14 @@ check "Rollback transaksi menghapus data gagal" "$ROLL" "rollback-ok"
 # ============ H. Isolasi folder operasional ============
 OP_AFTER="$(ls -A uploads 2>/dev/null | sort | tr '\n' '|')"
 check "Folder uploads/ operasional tidak berubah" "$OP_AFTER" "$OP_BEFORE"
+
+# Cleanup folder uji tidak boleh menghilangkan aturan Apache.
+bersihkan_upload_test
+if [ -f "$UPLOAD_DIR/.htaccess" ] && cmp -s "$ROOT/uploads/.htaccess" "$UPLOAD_DIR/.htaccess"; then
+  ok "Cleanup folder uji mempertahankan .htaccess pelindung"
+else
+  bad "Cleanup folder uji mempertahankan .htaccess pelindung" "berkas hilang atau berubah"
+fi
 
 if [ "${E2E_SELF_TEST_FAIL:-0}" = "1" ]; then
   bad "Kontrol negatif (E2E_SELF_TEST_FAIL=1)" "kegagalan yang disengaja untuk menguji exit code"

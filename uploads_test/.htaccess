@@ -1,0 +1,9 @@
+# Folder penyimpanan foto tidak boleh diakses langsung.
+# Foto hanya dilayani lewat dashboard/foto.php setelah cek login dan hak akses.
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>

@@ -9,7 +9,9 @@ uploads/*
 !uploads/.htaccess
 
 # ===== Folder upload khusus pengujian =====
-uploads_test/
+# Isi folder diabaikan, kecuali .htaccess pelindung yang di-commit
+uploads_test/*
+!uploads_test/.htaccess
 
 # ===== Dependensi (kalau nanti memakai Composer / npm) =====
 vendor/
