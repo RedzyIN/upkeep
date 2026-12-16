@@ -132,7 +132,7 @@ rm -rf "$UPLOAD_DIR" && mkdir -p "$UPLOAD_DIR" || abort "Gagal menyiapkan folder
 
 OP_BEFORE="$(ls -A uploads 2>/dev/null | sort | tr '\n' '|')"
 
-"$PHP_BIN" -S "127.0.0.1:$E2E_PORT" -t "$ROOT_WIN" > "$DIR/server.log" 2>&1 &
+"$PHP_BIN" -S "127.0.0.1:$E2E_PORT" -t "$ROOT_WIN" "$ROOT_WIN/router.php" > "$DIR/server.log" 2>&1 &
 SERVER_PID=$!
 
 SERVER_READY=0
@@ -177,6 +177,25 @@ token() { # $1 = html file
 code() { # $1 jar, $2 path
   curl -s -b "$DIR/jar_$1" -c "$DIR/jar_$1" -o "$DIR/out.html" -w "%{http_code}" "$2"
 }
+
+# ============ A0. UPK-005: cookie session ============
+curl -s -D "$DIR/cookie_headers.txt" -o /dev/null -c "$DIR/jar_cookie" "$BASE/auth/login.php"
+grep -qi "HttpOnly" "$DIR/cookie_headers.txt" && ok "Cookie session memiliki HttpOnly" || bad "Cookie session memiliki HttpOnly" "header=$(tr -d '\\r' < "$DIR/cookie_headers.txt" | grep -i Set-Cookie)"
+grep -qi "SameSite=Lax" "$DIR/cookie_headers.txt" && ok "Cookie session memiliki SameSite=Lax" || bad "Cookie session memiliki SameSite=Lax" "header=$(tr -d '\\r' < "$DIR/cookie_headers.txt" | grep -i Set-Cookie)"
+if grep -qi "; secure" "$DIR/cookie_headers.txt"; then
+  bad "Cookie session tidak Secure pada HTTP lokal" "Secure muncul di HTTP"
+else
+  ok "Cookie session tidak Secure pada HTTP lokal"
+fi
+curl -s -D "$DIR/strict_headers.txt" -o /dev/null -H "Cookie: PHPSESSID=idpalsu1234567890abcdef" "$BASE/auth/login.php"
+STRICT_COOKIE="$(grep -i '^Set-Cookie: PHPSESSID=' "$DIR/strict_headers.txt" | head -1)"
+if printf '%s' "$STRICT_COOKIE" | grep -q "idpalsu1234567890abcdef"; then
+  bad "session.use_strict_mode menolak ID session palsu" "ID palsu diterima"
+elif printf '%s' "$STRICT_COOKIE" | grep -q "PHPSESSID="; then
+  ok "session.use_strict_mode menolak ID session palsu"
+else
+  bad "session.use_strict_mode menolak ID session palsu" "tidak ada cookie sesi baru"
+fi
 
 # ============ A. Publik ============
 S=$(curl -s -o "$DIR/index.html" -w "%{http_code}" "$BASE/index.php")
@@ -269,6 +288,36 @@ has "Dashboard menampilkan nama pengguna" "$DIR/login_ok.html" "Halo, Budi"
 S=$(code u "$BASE/dashboard/kategori.php")
 check "User biasa tidak boleh membuka halaman admin" "$S" "302"
 
+# ============ C2. UPK-005: rate limiting login ============
+for i in 1 2 3 4 5; do
+  code "rl$i" "$BASE/auth/login.php" >/dev/null
+  TOK=$(token "$DIR/out.html")
+  curl -s -b "$DIR/jar_rl$i" -c "$DIR/jar_rl$i" -o "$DIR/rl_$i.html" \
+    --data-urlencode "csrf=$TOK" --data-urlencode "email=mahasiswa@kampus.test" \
+    --data-urlencode "password=SalahTerus$i" "$BASE/auth/login.php"
+done
+has "Login gagal berulang menampilkan pesan konsisten" "$DIR/rl_5.html" "Email atau password salah"
+check "Percobaan login gagal tercatat di database" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM login_attempts WHERE kunci=SHA2('mahasiswa@kampus.test|127.0.0.1',256);")" "5"
+
+code rl6 "$BASE/auth/login.php" >/dev/null
+TOK=$(token "$DIR/out.html")
+S=$(curl -s -b "$DIR/jar_rl6" -c "$DIR/jar_rl6" -o "$DIR/rl_6.html" -w "%{http_code}" \
+  --data-urlencode "csrf=$TOK" --data-urlencode "email=mahasiswa@kampus.test" \
+  --data-urlencode "password=user123" "$BASE/auth/login.php")
+check "Percobaan login berikutnya diblokir meski memakai session baru" "$S" "200"
+has "Pesan pembatasan login ditampilkan" "$DIR/rl_6.html" "Terlalu banyak percobaan login"
+S=$(code rl6 "$BASE/dashboard/dashboard.php")
+check "Pembatasan login mencegah sesi masuk dashboard" "$S" "302"
+
+"$PHP_BIN" tests/q.php "UPDATE login_attempts SET waktu = DATE_SUB(NOW(), INTERVAL 16 MINUTE);"
+code rl7 "$BASE/auth/login.php" >/dev/null
+TOK=$(token "$DIR/out.html")
+S=$(curl -s -b "$DIR/jar_rl7" -c "$DIR/jar_rl7" -o "$DIR/rl_7.html" -w "%{http_code}" \
+  --data-urlencode "csrf=$TOK" --data-urlencode "email=mahasiswa@kampus.test" \
+  --data-urlencode "password=user123" -L "$BASE/auth/login.php")
+check "Login kembali tersedia setelah pembatasan berakhir" "$S" "200"
+has "Dashboard tampil setelah pembatasan berakhir" "$DIR/rl_7.html" "Halo, Mahasiswa"
+
 # ============ D. Laporan ============
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
 TOK=$(token "$DIR/out.html")
@@ -290,6 +339,54 @@ check "Laporan tersimpan di database" "$([ -n "$NEWID" ] && echo yes)" "yes"
 check "Riwayat status awal tercatat" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID AND status='dilaporkan';")" "1"
 NEWFOTO=$("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE id=$NEWID AND foto IS NOT NULL;")
 if [ -n "$NEWFOTO" ] && [ -f "$UPLOAD_DIR/$NEWFOTO" ]; then ok "Foto laporan tersimpan di folder uploads_test"; else bad "Foto laporan tersimpan di folder uploads_test" "berkas=$NEWFOTO"; fi
+
+# ============ D2. UPK-004: authorization foto ============
+code fl "$BASE/auth/login.php" >/dev/null
+TOK=$(token "$DIR/out.html")
+curl -s -b "$DIR/jar_fl" -c "$DIR/jar_fl" -o /dev/null \
+  --data-urlencode "csrf=$TOK" --data-urlencode "email=mahasiswa@kampus.test" \
+  --data-urlencode "password=user123" "$BASE/auth/login.php"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -D "$DIR/foto_owner_headers.txt" -o "$DIR/foto_owner.bin" -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "Pemilik dapat mengakses foto laporannya" "$S" "200"
+grep -qi "Content-Type: image/png" "$DIR/foto_owner_headers.txt" && ok "Foto disajikan dengan Content-Type gambar" || bad "Foto disajikan dengan Content-Type gambar" "$(tr -d '\\r' < "$DIR/foto_owner_headers.txt")"
+grep -qi "X-Content-Type-Options: nosniff" "$DIR/foto_owner_headers.txt" && ok "Foto disajikan dengan X-Content-Type-Options nosniff" || bad "Foto disajikan dengan X-Content-Type-Options nosniff" "header tidak ada"
+
+S=$(curl -s -b "$DIR/jar_fl" -c "$DIR/jar_fl" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "Pengguna lain tidak dapat mengakses foto laporan (403)" "$S" "403"
+
+S=$(curl -s -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "Pengunjung tanpa login tidak dapat mengakses foto" "$S" "302"
+
+S=$(code u "$BASE/uploads_test/$NEWFOTO")
+check "URL langsung ke folder penyimpanan ditolak (403)" "$S" "403"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=abc" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "ID laporan tidak valid ditolak (400)" "$S" "400"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=999999" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "ID laporan tidak ada ditolak (404)" "$S" "404"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=../$NEWFOTO" "$BASE/dashboard/foto.php")
+check "Path traversal nama file ditolak (400)" "$S" "400"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=file_salah.png" "$BASE/dashboard/foto.php")
+check "Nama file tidak cocok dengan laporan ditolak (404)" "$S" "404"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=lain" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "Jenis foto tidak valid ditolak (400)" "$S" "400"
+
+S=$(code u "$BASE/dashboard/detail.php?id=$NEWID")
+has "Halaman detail memakai endpoint foto terlindungi" "$DIR/out.html" "dashboard/foto.php?id=$NEWID"
+nothas "Halaman detail tidak memuat URL langsung folder penyimpanan" "$DIR/out.html" "uploads_test/"
 
 # unggah file php
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
@@ -376,6 +473,10 @@ S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/admin.html" -w "%{http_code
   --data-urlencode "password=admin123" -L "$BASE/auth/login.php")
 check "Login admin berhasil" "$S" "200"
 has "Dashboard admin menampilkan ringkasan" "$DIR/admin.html" "Perlu Perhatian"
+
+S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=$NEWFOTO" "$BASE/dashboard/foto.php")
+check "Administrator dapat mengakses foto laporan" "$S" "200"
 
 # ============ E2. UPK-003: pembuatan administrator pertama ============
 CREATE_OUT="$(printf 'Admin Setup\nsetup.admin@kampus.test\nSetupAdmin123\nSetupAdmin123\n' | "$PHP_BIN" tools/create_admin.php 2>"$DIR/create_admin.err")"
@@ -542,22 +643,59 @@ S=$(code u3 "$BASE/dashboard/riwayat_status_api.php?id=$NEWID")
 check "API riwayat untuk pemilik (200)" "$S" "200"
 grep -q '"ok":true' "$DIR/out.html" && ok "API riwayat mengembalikan JSON ok" || bad "API riwayat JSON" "$(cat "$DIR/out.html")"
 
-# logout
-S=$(code u3 "$BASE/dashboard/logout.php")
-check "Logout mengalihkan ke login (302)" "$S" "302"
+# logout (UPK-005: POST + CSRF)
+S=$(curl -s -b "$DIR/jar_u3" -c "$DIR/jar_u3" -o /dev/null -w "%{http_code}" "$BASE/dashboard/logout.php")
+check "Logout melalui GET ditolak (405)" "$S" "405"
 S=$(code u3 "$BASE/dashboard/dashboard.php")
-check "Setelah logout dashboard dialihkan" "$S" "302"
+check "Session tetap aktif setelah logout GET" "$S" "200"
+S=$(curl -s -b "$DIR/jar_u3" -c "$DIR/jar_u3" -o /dev/null -w "%{http_code}" -X POST "$BASE/dashboard/logout.php")
+check "Logout POST tanpa CSRF ditolak (403)" "$S" "403"
+S=$(code u3 "$BASE/dashboard/dashboard.php")
+check "Session tetap aktif setelah logout POST tanpa CSRF" "$S" "200"
+if grep -q 'action="[^"]*dashboard/logout.php"' "$DIR/out.html" && grep -q 'name="csrf"' "$DIR/out.html"; then
+  ok "Tombol logout memakai form POST dengan CSRF"
+else
+  bad "Tombol logout memakai form POST dengan CSRF" "form logout tidak ditemukan"
+fi
+code u3 "$BASE/dashboard/dashboard.php" >/dev/null
+TOK=$(token "$DIR/out.html")
+S=$(curl -s -b "$DIR/jar_u3" -c "$DIR/jar_u3" -D "$DIR/logout_post_headers.txt" -o /dev/null -w "%{http_code}" \
+  --data-urlencode "csrf=$TOK" "$BASE/dashboard/logout.php")
+check "Logout POST dengan CSRF valid berhasil (302)" "$S" "302"
+if grep -qi '^Set-Cookie: PHPSESSID=' "$DIR/logout_post_headers.txt" && grep -Eqi 'Max-Age=0|deleted|expires=' "$DIR/logout_post_headers.txt"; then
+  ok "Cookie session dihapus saat logout"
+else
+  bad "Cookie session dihapus saat logout" "header=$(tr -d '\\r' < "$DIR/logout_post_headers.txt" | grep -i Set-Cookie)"
+fi
+S=$(code u3 "$BASE/dashboard/dashboard.php")
+check "Setelah logout dashboard dialihkan (302)" "$S" "302"
 
 # ============ F2. Edit, hapus, foto selesai, import tidak valid ============
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
 TOK=$(token "$DIR/out.html")
-curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null   -F "csrf=$TOK" -F "judul=Laporan untuk diedit" -F "kategori_id=$KAT" -F "lokasi_id=$LOK"   -F "prioritas=sedang" -F "deskripsi=Laporan ini dibuat khusus untuk menguji fitur edit laporan pelapor."   -L "$BASE/dashboard/tambah_laporan.php"
+curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null   -F "csrf=$TOK" -F "judul=Laporan untuk diedit" -F "kategori_id=$KAT" -F "lokasi_id=$LOK"   -F "prioritas=sedang" -F "deskripsi=Laporan ini dibuat khusus untuk menguji fitur edit laporan pelapor." -F "foto=@$WIN/foto.png;type=image/png"   -L "$BASE/dashboard/tambah_laporan.php"
 EID=$("$PHP_BIN" tests/q.php "SELECT id FROM laporan WHERE judul='Laporan untuk diedit' ORDER BY id DESC LIMIT 1;")
+EID_FOTO_LAMA=$("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE id=$EID;")
 code u "$BASE/dashboard/edit.php?id=$EID" >/dev/null
 has "Halaman edit laporan milik sendiri" "$DIR/out.html" "Edit Laporan"
+has "Halaman edit memakai endpoint foto terlindungi" "$DIR/out.html" "dashboard/foto.php?id=$EID"
 TOK=$(token "$DIR/out.html")
 S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/edit_ok.html" -w "%{http_code}"   -F "csrf=$TOK" -F "id=$EID" -F "judul=Judul laporan setelah diedit"   -F "kategori_id=$KAT" -F "lokasi_id=$LOK" -F "prioritas=sedang"   -F "deskripsi=Deskripsi laporan sudah diperbarui melalui halaman edit milik pelapor."   "$BASE/dashboard/edit.php?id=$EID")
 check "Edit laporan sendiri tersimpan" "$("$PHP_BIN" tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "Judul laporan setelah diedit"
+
+# ganti foto lewat edit
+code u "$BASE/dashboard/edit.php?id=$EID" >/dev/null
+TOK=$(token "$DIR/out.html")
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" \
+  -F "csrf=$TOK" -F "id=$EID" -F "judul=Judul laporan setelah diedit" \
+  -F "kategori_id=$KAT" -F "lokasi_id=$LOK" -F "prioritas=sedang" \
+  -F "deskripsi=Deskripsi laporan sudah diperbarui melalui halaman edit milik pelapor." \
+  -F "foto=@$WIN/foto.png;type=image/png" "$BASE/dashboard/edit.php?id=$EID")
+check "Edit laporan dengan mengganti foto berhasil (302)" "$S" "302"
+EID_FOTO_BARU=$("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE id=$EID;")
+if [ -n "$EID_FOTO_BARU" ] && [ "$EID_FOTO_BARU" != "$EID_FOTO_LAMA" ]; then ok "Foto laporan berubah setelah edit"; else bad "Foto laporan berubah setelah edit" "lama=$EID_FOTO_LAMA baru=$EID_FOTO_BARU"; fi
+if [ -n "$EID_FOTO_BARU" ] && [ -f "$UPLOAD_DIR/$EID_FOTO_BARU" ]; then ok "Foto baru hasil edit tersimpan di uploads_test/"; else bad "Foto baru hasil edit tersimpan di uploads_test/" "berkas=$EID_FOTO_BARU"; fi
+if [ -n "$EID_FOTO_LAMA" ] && [ ! -f "$UPLOAD_DIR/$EID_FOTO_LAMA" ]; then ok "Foto lama hasil edit terhapus dari uploads_test/"; else bad "Foto lama hasil edit terhapus dari uploads_test/" "berkas=$EID_FOTO_LAMA"; fi
 
 # admin unggah foto hasil perbaikan
 code a "$BASE/dashboard/detail.php?id=$NEWID" >/dev/null
@@ -570,6 +708,18 @@ check "Status akhir selesai" "$("$PHP_BIN" tests/q.php "SELECT status FROM lapor
 FOTOSELESAI=$("$PHP_BIN" tests/q.php "SELECT foto_selesai FROM laporan WHERE id=$NEWID;")
 if [ -n "$FOTOSELESAI" ] && [ -f "$UPLOAD_DIR/$FOTOSELESAI" ]; then ok "Foto hasil perbaikan tersimpan di uploads_test/"; else bad "Foto hasil perbaikan tersimpan" "berkas=$FOTOSELESAI"; fi
 check "Timeline bertambah setelah selesai (3 entri)" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM riwayat_status WHERE laporan_id=$NEWID;")" "3"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=selesai" --data-urlencode "file=$FOTOSELESAI" "$BASE/dashboard/foto.php")
+check "Pemilik dapat mengakses foto hasil perbaikan" "$S" "200"
+S=$(curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=selesai" --data-urlencode "file=$FOTOSELESAI" "$BASE/dashboard/foto.php")
+check "Administrator dapat mengakses foto hasil perbaikan" "$S" "200"
+S=$(curl -s -b "$DIR/jar_fl" -c "$DIR/jar_fl" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=selesai" --data-urlencode "file=$FOTOSELESAI" "$BASE/dashboard/foto.php")
+check "Pengguna lain tidak dapat mengakses foto hasil perbaikan (403)" "$S" "403"
+S=$(code u "$BASE/uploads_test/$FOTOSELESAI")
+check "URL langsung foto hasil perbaikan ditolak (403)" "$S" "403"
 
 # buat laporan kedua lalu hapus sebagai pemilik
 code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
@@ -607,6 +757,15 @@ curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/import_invalid.html" -H "Conten
   -d '{"jenis":"kategori","baris":["", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]}' "$BASE/dashboard/import.php"
 check "Import baris tidak valid tidak menambah data" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama LIKE 'AAAA%';")" "0"
 grep -q '"berhasil":0' "$DIR/import_invalid.html" && ok "Import melaporkan 0 baris berhasil" || bad "Import melaporkan 0 berhasil" "$(cat "$DIR/import_invalid.html")"
+
+# ============ F3. UPK-004: kompatibilitas foto lama ============
+LEGACY_FOTO="legacy_lama_$(date +%s).png"
+cp "$UPLOAD_DIR/$NEWFOTO" "$UPLOAD_DIR/$LEGACY_FOTO" 2>/dev/null || cp "$DIR/foto.png" "$UPLOAD_DIR/$LEGACY_FOTO"
+"$PHP_BIN" tests/q.php "UPDATE laporan SET foto='$LEGACY_FOTO' WHERE id=$NEWID;"
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" --get \
+  --data-urlencode "id=$NEWID" --data-urlencode "jenis=foto" --data-urlencode "file=$LEGACY_FOTO" "$BASE/dashboard/foto.php")
+check "Foto lama tetap dapat diakses pemilik lewat endpoint" "$S" "200"
+if [ -f "$UPLOAD_DIR/$LEGACY_FOTO" ]; then ok "Foto lama tidak dihapus dari penyimpanan"; else bad "Foto lama tidak dihapus dari penyimpanan" "berkas=$LEGACY_FOTO"; fi
 
 # bersihkan foto uji (hanya di folder uji)
 for f in $("$PHP_BIN" tests/q.php "SELECT foto FROM laporan WHERE foto IS NOT NULL UNION SELECT foto_selesai FROM laporan WHERE foto_selesai IS NOT NULL;"); do

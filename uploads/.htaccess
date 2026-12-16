@@ -1,4 +1,9 @@
-# Cegah file PHP dieksekusi dari folder upload
-<FilesMatch "\.(php|phtml|php5|phar)$">
+# Folder penyimpanan foto tidak boleh diakses langsung.
+# Foto hanya dilayani lewat dashboard/foto.php setelah cek login dan hak akses.
+<IfModule mod_authz_core.c>
   Require all denied
-</FilesMatch>
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>

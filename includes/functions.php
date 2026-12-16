@@ -73,12 +73,32 @@ function folderUpload(): string
     return __DIR__ . "/../uploads/";
 }
 
-/** URL publik untuk sebuah nama file foto. */
-function urlUpload(string $namaFoto): string
+/** Nama file foto yang aman: tanpa path, hanya satu nama file. */
+function namaFotoValid(?string $namaFoto): bool
 {
-    $folder = getenv("UPKEEP_TESTING") === "1" ? "uploads_test/" : "uploads/";
+    if (!is_string($namaFoto) || $namaFoto === "") {
+        return false;
+    }
 
-    return BASE_URL . $folder . rawurlencode($namaFoto);
+    if ($namaFoto !== basename($namaFoto)) {
+        return false;
+    }
+
+    return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]*$/', $namaFoto) === 1;
+}
+
+/** URL endpoint PHP yang memeriksa login dan hak akses sebelum menyajikan foto. */
+function urlFotoLaporan(int $idLaporan, string $jenis, ?string $namaFoto): string
+{
+    if ($idLaporan < 1 || $namaFoto === null || $namaFoto === "") {
+        return "";
+    }
+
+    $jenisAman = $jenis === "selesai" ? "selesai" : "foto";
+
+    return BASE_URL . "dashboard/foto.php?id=" . $idLaporan
+        . "&jenis=" . $jenisAman
+        . "&file=" . rawurlencode($namaFoto);
 }
 
 /**

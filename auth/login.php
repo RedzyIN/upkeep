@@ -25,41 +25,53 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         $error = "Password wajib diisi.";
     } else {
         try {
-            // Cari akun berdasarkan email.
-            $stmt = $pdo->prepare(
-                "SELECT id, nama, email, password, role
-                 FROM users
-                 WHERE email = :email
-                 LIMIT 1"
-            );
+            $ip = (string) ($_SERVER["REMOTE_ADDR"] ?? "0.0.0.0");
+            $kunciLogin = kunciLogin($email, $ip);
+            $sisaDetik = sisaPembatasanLogin($pdo, $kunciLogin);
 
-            $stmt->execute(["email" => $email]);
-            $user = $stmt->fetch(PDO::FETCH_ASSOC);
-
-            // Pesan dibuat sama agar tidak membocorkan keberadaan email.
-            if (!$user || !password_verify($password, $user["password"])) {
-                $error = "Email atau password salah.";
+            if ($sisaDetik > 0) {
+                $menit = max(1, (int) ceil($sisaDetik / 60));
+                $error = "Terlalu banyak percobaan login. Coba lagi dalam " . $menit . " menit.";
             } else {
-                // Perbarui hash bila algoritma default berubah.
-                if (password_needs_rehash($user["password"], PASSWORD_DEFAULT)) {
-                    $hashBaru = password_hash($password, PASSWORD_DEFAULT);
-                    $perbarui = $pdo->prepare(
-                        "UPDATE users SET password = :password WHERE id = :id"
-                    );
-                    $perbarui->execute([
-                        "password" => $hashBaru,
-                        "id"       => (int) $user["id"],
-                    ]);
+                // Cari akun berdasarkan email.
+                $stmt = $pdo->prepare(
+                    "SELECT id, nama, email, password, role
+                     FROM users
+                     WHERE email = :email
+                     LIMIT 1"
+                );
+
+                $stmt->execute(["email" => $email]);
+                $user = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                // Pesan dibuat sama agar tidak membocorkan keberadaan email.
+                if (!$user || !password_verify($password, $user["password"])) {
+                    catatLoginGagal($pdo, $kunciLogin);
+                    $error = "Email atau password salah.";
+                } else {
+                    hapusLoginGagal($pdo, $kunciLogin);
+
+                    // Perbarui hash bila algoritma default berubah.
+                    if (password_needs_rehash($user["password"], PASSWORD_DEFAULT)) {
+                        $hashBaru = password_hash($password, PASSWORD_DEFAULT);
+                        $perbarui = $pdo->prepare(
+                            "UPDATE users SET password = :password WHERE id = :id"
+                        );
+                        $perbarui->execute([
+                            "password" => $hashBaru,
+                            "id"       => (int) $user["id"],
+                        ]);
+                    }
+
+                    // Buat sesi login dan regenerasi ID sesi.
+                    loginUser($user);
+
+                    // Perbarui token CSRF setelah login.
+                    $_SESSION["csrf"] = bin2hex(random_bytes(32));
+
+                    // Arahkan ke dashboard setelah berhasil masuk.
+                    redirect(BASE_URL . "dashboard/dashboard.php");
                 }
-
-                // Buat sesi login dan regenerasi ID sesi.
-                loginUser($user);
-
-                // Perbarui token CSRF setelah login.
-                $_SESSION["csrf"] = bin2hex(random_bytes(32));
-
-                // Arahkan ke dashboard setelah berhasil masuk.
-                redirect(BASE_URL . "dashboard/dashboard.php");
             }
         } catch (PDOException $e) {
             error_log("Login Upkeep gagal: " . $e->getMessage());

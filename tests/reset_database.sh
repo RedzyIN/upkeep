@@ -47,7 +47,7 @@ fi
 "${MYSQL[@]}" -e "CREATE DATABASE IF NOT EXISTS db_upkeep_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >/dev/null 2>&1 \
   || abort "MySQL uji tidak dapat dihubungi atau database uji gagal disiapkan di $DB_HOST:$DB_PORT."
 
-"${MYSQL[@]}" db_upkeep_test -e "SET FOREIGN_KEY_CHECKS=0; DROP TABLE IF EXISTS riwayat_status, laporan, lokasi, kategori, users; SET FOREIGN_KEY_CHECKS=1;" >/dev/null 2>&1 \
+"${MYSQL[@]}" db_upkeep_test -e "SET FOREIGN_KEY_CHECKS=0; DROP TABLE IF EXISTS riwayat_status, laporan, lokasi, kategori, users, login_attempts; SET FOREIGN_KEY_CHECKS=1;" >/dev/null 2>&1 \
   || abort "Gagal membersihkan tabel database uji db_upkeep_test."
 
 sed 's/db_upkeep/db_upkeep_test/g' "$ROOT/database.sql" | tr -d '\r' | "${MYSQL[@]}" >/dev/null 2>&1 \

@@ -133,9 +133,12 @@
           <a href="profil.php" role="menuitem" class="flex items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-slate-100">
             <i data-lucide="user-round" class="h-4 w-4"></i> Profil Saya
           </a>
-          <a href="logout.php" role="menuitem" class="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-rose-600 hover:bg-rose-50">
-            <i data-lucide="log-out" class="h-4 w-4"></i> Keluar
-          </a>
+          <form method="post" action="<?= e(BASE_URL) ?>dashboard/logout.php" role="none">
+            <?= csrfField() ?>
+            <button type="submit" role="menuitem" class="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-rose-600 hover:bg-rose-50">
+              <i data-lucide="log-out" class="h-4 w-4"></i> Keluar
+            </button>
+          </form>
         </div>
       </div>
     </header>

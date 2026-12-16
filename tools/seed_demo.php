@@ -74,7 +74,7 @@ try {
     $jumlahIsi = (int) $pdo->query(
         "SELECT (SELECT COUNT(*) FROM users) + (SELECT COUNT(*) FROM kategori) + " .
         "(SELECT COUNT(*) FROM lokasi) + (SELECT COUNT(*) FROM laporan) + " .
-        "(SELECT COUNT(*) FROM riwayat_status)"
+        "(SELECT COUNT(*) FROM riwayat_status) + (SELECT COUNT(*) FROM login_attempts)"
     )->fetchColumn();
 
     if ($jumlahIsi > 0) {

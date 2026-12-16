@@ -1,5 +1,7 @@
 <?php
   // File pusat: cukup `require "init.php";` di baris pertama setiap halaman.
+  require_once __DIR__ . "/includes/session_security.php";
+  konfigurasiSesi(permintaanHttps());
   session_start();
   ob_start();   // tahan output supaya header("Location: ...") aman walau HTML sudah tercetak
 

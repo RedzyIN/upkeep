@@ -33,7 +33,12 @@ MySQL (lihat bagian [Pengujian](#11-pengujian)).
   dengan `password_verify()`.
 - Login memakai PDO prepared statement, `session_regenerate_id(true)`,
   dan session dengan `id`, `nama`, `email`, `role`.
-- Logout menghapus session dan cookie session.
+- Cookie session memakai `HttpOnly`, `SameSite=Lax`, `Secure` saat HTTPS,
+  dan `session.use_strict_mode`.
+- Percobaan login gagal dibatasi 5 kali per kombinasi email+IP dalam
+  15 menit. Data disimpan di tabel `login_attempts`, sehingga membuat
+  session baru tidak melewati pembatasan.
+- Logout hanya melalui POST dengan CSRF; session dan cookie dihapus.
 - Perubahan profil (nama, email) dengan pengecekan email duplikat.
 - Ganti password dengan verifikasi password lama.
 
@@ -44,6 +49,9 @@ MySQL (lihat bagian [Pengujian](#11-pengujian)).
   mengubah status laporan.
 - Halaman privat memanggil `wajibLogin()`; halaman admin memanggil
   `wajibAdmin()`. Pemeriksaan dilakukan di server, bukan hanya menu.
+- Foto laporan hanya dilayani lewat `dashboard/foto.php` setelah cek login,
+  kepemilikan laporan, dan role. Administrator boleh mengakses semua foto;
+  pelapor hanya foto laporannya sendiri.
 - Mode preview (`data/dummy.php`, `?as=admin`) sudah dinonaktifkan;
   dashboard memakai session dan data database sebenarnya.
 
@@ -100,6 +108,7 @@ langsung oleh Apache/Nginx atau `php -S`.
 upkeep/
 ├── index.php                  # Landing page + status layanan
 ├── init.php                   # session, BASE_URL, koneksi, auto-load includes/
+├── router.php                 # Router php -S: blokir akses langsung uploads/
 ├── koneksi.example.php        # Template konfigurasi database (di-commit)
 ├── koneksi.uji.php            # Koneksi mode pengujian (ter-track)
 ├── koneksi.php                # Konfigurasi lokal (TIDAK di-commit)
@@ -110,8 +119,9 @@ upkeep/
 ├── tools/create_admin.php     # Pembuatan akun administrator lewat CLI
 ├── tools/seed_demo.php        # Seeding demo tervalidasi (database demo/uji kosong)
 ├── includes/
-│   ├── auth.php               # userLogin, loginUser, wajibLogin, wajibAdmin
-│   ├── functions.php          # e(), redirect, flash, CSRF, badge, hapusFoto
+│   ├── auth.php               # userLogin, loginUser, rate limit, wajibLogin
+│   ├── functions.php          # e(), redirect, flash, CSRF, URL & validasi foto
+│   ├── session_security.php   # Cookie session: HttpOnly, SameSite, Secure
 │   ├── upload.php             # Validasi & penyimpanan foto
 │   ├── data_dashboard.php     # Query dashboard
 │   └── data_rekap.php         # Query rekap
@@ -124,6 +134,7 @@ upkeep/
 │   ├── tambah_laporan.php
 │   ├── detail.php             # Detail + timeline + kelola status
 │   ├── edit.php  hapus.php
+│   ├── foto.php               # Endpoint foto dengan cek login & hak akses
 │   ├── kategori.php  lokasi.php
 │   ├── import.php  rekap.php
 │   ├── profil.php  logout.php
@@ -131,7 +142,7 @@ upkeep/
 │   └── riwayat_status_api.php # JSON timeline
 ├── assets/js/                 # JavaScript per halaman
 ├── data/                      # data_unm.php (fakultas/jurusan), dummy.php (nonaktif)
-├── uploads/                   # Foto unggahan + .htaccess pelindung
+├── uploads/                   # Foto unggahan (akses langsung ditolak)
 ├── uploads_test/              # Foto pengujian (dibuat/dibersihkan e2e, diabaikan Git)
 └── tests/                     # Uji end-to-end (bash + PHP), reset & uji instalasi DB
 ```
@@ -234,6 +245,15 @@ mysql -u root -p db_upkeep < migrations/2026-12-06_riwayat_status_user_id.sql
 Migrasi ini menambah `riwayat_status.user_id` (nullable) dan memperlebar
 `catatan`, tanpa menghapus data. Aman dijalankan berulang.
 
+Untuk database lama yang belum memiliki tabel rate limiting login:
+
+```bash
+mysql -u root -p db_upkeep < migrations/2026-12-16_login_attempts.sql
+```
+
+Migrasi ini membuat tabel `login_attempts` tanpa menghapus data dan aman
+dijalankan berulang.
+
 ## 7. Menjalankan dengan XAMPP
 
 1. Pasang XAMPP, lalu jalankan **Apache** dan **MySQL** dari XAMPP Control Panel.
@@ -248,9 +268,17 @@ Migrasi ini menambah `riwayat_status.user_id` (nullable) dan memperlebar
 Untuk pengembangan tanpa Apache:
 
 ```bash
-php -S 127.0.0.1:8081 -t .
+php -S 127.0.0.1:8081 -t . router.php
 # buka http://127.0.0.1:8081
 ```
+OLD
+],
+[
+<<<'OLD'
+| Sintaks PHP | 37 file diperiksa dengan `php -l`, 0 error |
+OLD,
+<<<'NEW'
+| Sintaks PHP | 41 file diperiksa dengan `php -l`, 0 error |
 
 ## 8. Menjalankan dengan Laragon
 
@@ -364,17 +392,19 @@ UPKEEP_TESTING=1 PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
   bash tests/db_install_test.sh
 ```
 
-Uji input password CLI (input pipa, pilihan Windows/POSIX, fallback aman):
+Uji input password CLI (input pipa, pilihan Windows/POSIX, fallback aman)
+dan konfigurasi cookie session (HttpOnly, SameSite, Secure, strict mode):
 
 ```bash
 php tests/password_input_test.php
+php tests/session_security_test.php
 ```
 
 ### Menjalankan aplikasi dalam mode pengujian
 
 ```bash
 mkdir -p uploads_test
-UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8081 -t .
+UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8081 -t . router.php
 ```
 
 Pada mode ini:
@@ -442,8 +472,9 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
    juga menolak database non-demo/uji, database tidak kosong, dan host
    non-lokal.
 5. **HTTP dan CLI memakai lingkungan yang sama.** Skrip menjalankan
-   `php -S 127.0.0.1:$E2E_PORT` dengan environment variable pengujian yang
-   sama dengan perintah CLI.
+   `php -S 127.0.0.1:$E2E_PORT -t . router.php` dengan environment variable
+   pengujian yang sama dengan perintah CLI. Router memblokir akses langsung
+   ke `uploads/` dan `uploads_test/`.
 6. **Foto terisolasi.** Semua unggahan pengujian masuk ke `uploads_test/`
    (masuk `.gitignore`). Skrip membandingkan isi `uploads/` sebelum dan
    sesudah pengujian; perubahan pada folder operasional membuat test gagal.
@@ -466,9 +497,10 @@ Dijalankan pada 16 Desember 2026 dengan MySQL 8.4.3 dan PHP 8.3.37:
 
 | Skenario | Total | PASS | FAIL | SKIPPED | Exit code |
 |---|---|---|---|---|---|
-| `tests/e2e.sh` (baseline + UPK-003) | 102 | 102 | 0 | 0 | 0 |
-| `tests/db_install_test.sh` (UPK-002/003 + REV-009/010) | 35 | 35 | 0 | 0 | 0 |
+| `tests/e2e.sh` (baseline + UPK-003/004/005) | 144 | 144 | 0 | 0 | 0 |
+| `tests/db_install_test.sh` (UPK-002/003 + REV-009/010 + login_attempts) | 39 | 39 | 0 | 0 | 0 |
 | `tests/password_input_test.php` (REV-011) | 5 | 5 | 0 | 0 | 0 |
+| `tests/session_security_test.php` (UPK-005) | 11 | 11 | 0 | 0 | 0 |
 | `DB_NAME=db_upkeep bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `DB_HOST=192.0.2.1 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `tests/reset_database.sh` tanpa `UPKEEP_TESTING=1` | 0 | 0 | 0 | 0 | 2 (ditolak) |
@@ -482,8 +514,11 @@ kosong, instalasi ulang tanpa kehilangan data, pemisahan seed demo,
 validasi target dan database kosong untuk seed demo, kebenaran relasi
 pengguna/kategori/lokasi laporan demo, migration yang menjaga data, guard
 reset database uji, pembuatan dan login administrator pertama dengan
-password hash, input password tersembunyi Windows/POSIX, serta fallback
-aman bila penyembunyian tidak tersedia.
+password hash, input password tersembunyi Windows/POSIX, fallback aman bila
+penyembunyian tidak tersedia, authorization foto laporan (pemilik, admin,
+pengguna lain, tamu, path traversal, URL langsung), kompatibilitas foto
+lama, cookie session (HttpOnly, SameSite, Secure, strict mode), rate
+limiting login lintas session, serta logout POST dengan CSRF.
 
 ### Hasil pengujian utama
 
@@ -492,7 +527,10 @@ aman bila penyembunyian tidak tersedia.
 | Login valid | PASS | Session dibuat, `session_regenerate_id` dipakai |
 | Login password salah / email tidak ada | PASS | Pesan seragam, tidak membuat sesi |
 | Registrasi | PASS | Hash bcrypt, role `user`, email duplikat ditolak |
-| Logout | PASS | Session hancur, dashboard kembali ke login |
+| Logout | PASS | POST + CSRF; GET ditolak; session & cookie dihapus |
+| Foto laporan | PASS | Pemilik/admin boleh; tamu/pengguna lain/URL langsung ditolak |
+| Session cookie | PASS | HttpOnly, SameSite=Lax, Secure saat HTTPS, strict mode |
+| Rate limit login | PASS | 5 gagal/15 menit per email+IP; lintas session; pulih setelah jendela lewat |
 | Akses dashboard tanpa login | PASS | Dialihkan ke `auth/login.php` |
 | Role access | PASS | User biasa ditolak di halaman admin |
 | CRUD laporan | PASS | Buat, baca, edit (status `dilaporkan`), hapus |
@@ -526,7 +564,8 @@ sumber export.
 | `dashboard/import.php` | Admin | GET/POST(JSON) | Import kategori/lokasi |
 | `dashboard/rekap.php` | Login | GET | Rekap + export |
 | `dashboard/profil.php` | Login | GET/POST | Profil & ganti password |
-| `dashboard/logout.php` | Login | GET | Logout |
+| `dashboard/foto.php` | Login (pemilik/admin) | GET | Menyajikan foto laporan setelah cek hak akses |
+| `dashboard/logout.php` | Login | POST + CSRF | Logout |
 | `dashboard/cek_serupa.php` | Login | GET | JSON laporan serupa |
 | `dashboard/riwayat_status_api.php` | Login (pemilik/admin) | GET | JSON timeline |
 
@@ -537,12 +576,20 @@ sumber export.
 - CSRF token pada seluruh operasi POST; import memakai header `X-CSRF-Token`.
 - Output di-escape dengan `e()` (`htmlspecialchars`, `ENT_QUOTES`).
 - Upload: validasi `is_uploaded_file`, ukuran, MIME asli via `finfo`, nama
-  file diacak, ekstensi mengikuti MIME; `uploads/.htaccess` memblokir
-  eksekusi PHP (berlaku di Apache).
+  file diacak, ekstensi mengikuti MIME.
+- Foto tidak diakses langsung dari folder penyimpanan. Endpoint
+  `dashboard/foto.php` memeriksa login, kepemilikan/role, ID laporan, nama
+  file, dan path sebelum menyajikan file. Akses langsung ke `uploads/` dan
+  `uploads_test/` ditolak oleh `router.php` (PHP built-in server) dan
+  `uploads/.htaccess` (Apache).
 - Validasi ID dengan `filter_var(..., FILTER_VALIDATE_INT)`.
 - Operasi `laporan` + `riwayat_status` memakai transaksi dan rollback.
 - Error database dicatat ke `error_log`, tidak ditampilkan ke pengguna.
-- Session di-regenerasi setelah login; cookie session dihapus saat logout.
+- Session di-regenerasi setelah login; cookie memakai HttpOnly,
+  SameSite=Lax, Secure saat HTTPS, dan `session.use_strict_mode`.
+- Logout hanya POST dengan CSRF; session dan cookie dihapus.
+- Login dibatasi 5 percobaan gagal per email+IP dalam 15 menit
+  (tabel `login_attempts`, berlaku lintas session).
 
 ## 14. Fitur yang Belum Selesai / Batasan
 
@@ -555,8 +602,10 @@ sumber export.
 - Kompatibilitas hosting diuji dengan Apache/PHP CLI di Windows (XAMPP dan
   Laragon). Konfigurasi Nginx tidak disertakan.
 - `uploads/.htaccess` hanya berlaku di Apache; untuk Nginx tambahkan aturan
-  sendiri agar folder `uploads/` tidak mengeksekusi skrip.
-- Belum ada unit test otomatis; pengujian saat ini berupa end-to-end HTTP.
+  agar `/uploads/` dan `/uploads_test/` ditolak langsung. Untuk `php -S`,
+  jalankan dengan `router.php` seperti di dokumentasi.
+- Belum ada framework unit test; pengujian berupa end-to-end HTTP dan
+  skrip uji CLI (session, password, instalasi database).
 
 ## 15. Lisensi
 

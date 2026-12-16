@@ -108,7 +108,7 @@ fi
 run_schema
 if [ $? -eq 0 ]; then ok "Instalasi database kosong berhasil"; else bad "Instalasi database kosong berhasil" "import database.sql gagal"; fi
 
-check "Instalasi membuat 5 tabel" "$(q "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$INSTALL_DB';")" "5"
+check "Instalasi membuat 6 tabel" "$(q "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$INSTALL_DB';")" "6"
 check "Instalasi produksi tidak membuat akun demo" "$(q "SELECT COUNT(*) FROM users;")" "0"
 check "Instalasi produksi tidak membuat data laporan" "$(q "SELECT COUNT(*) FROM laporan;")" "0"
 
@@ -183,6 +183,15 @@ check "Data riwayat lama tetap tersedia setelah migration" "$(q "SELECT COUNT(*)
 "${MYSQL[@]}" "$INSTALL_DB" < "$ROOT/migrations/2026-12-06_riwayat_status_user_id.sql" >/dev/null 2>&1 \
   && ok "Migration aman dijalankan ulang" || bad "Migration aman dijalankan ulang" "run kedua gagal"
 check "Data riwayat tetap utuh setelah migration ulang" "$(q "SELECT COUNT(*) FROM riwayat_status;")" "$RIWAYAT_SEBELUM"
+
+# Migration rate limiting login (UPK-005) pada database lama.
+"${MYSQL[@]}" "$INSTALL_DB" -e "DROP TABLE IF EXISTS login_attempts;" >/dev/null 2>&1
+"${MYSQL[@]}" "$INSTALL_DB" < "$ROOT/migrations/2026-12-16_login_attempts.sql" >/dev/null 2>&1 \
+  && ok "Migration menambah tabel login_attempts" || bad "Migration menambah tabel login_attempts" "mysql migration gagal"
+check "Tabel login_attempts tersedia" "$(q "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='$INSTALL_DB' AND TABLE_NAME='login_attempts';")" "1"
+"${MYSQL[@]}" "$INSTALL_DB" < "$ROOT/migrations/2026-12-16_login_attempts.sql" >/dev/null 2>&1 \
+  && ok "Migration login_attempts aman dijalankan ulang" || bad "Migration login_attempts aman dijalankan ulang" "run kedua gagal"
+check "Data laporan tetap utuh setelah migration login_attempts" "$(q "SELECT COUNT(*) FROM laporan;")" "8"
 
 # ============ F. Reset database hanya untuk lingkungan uji ============
 OUT1="$(env -u UPKEEP_TESTING DB_NAME="$INSTALL_DB" DB_HOST="$DB_HOST" DB_PORT="$DB_PORT" PHP_BIN="$PHP_BIN" MYSQL_BIN="$MYSQL_BIN" bash "$ROOT/tests/reset_database.sh" 2>&1)"
