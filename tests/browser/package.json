@@ -1,0 +1,14 @@
+{
+  "name": "upkeep-browser-tests",
+  "private": true,
+  "description": "Pengujian browser Upkeep dengan Playwright (database uji db_upkeep_test)",
+  "scripts": {
+    "test:flow": "node flow.js",
+    "test:responsive": "node responsive.js",
+    "screenshots": "node screenshots.js"
+  },
+  "dependencies": {
+    "playwright": "^1.66.0",
+    "xlsx": "^0.18.5"
+  }
+}

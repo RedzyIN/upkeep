@@ -1,0 +1,5 @@
+# File yang dibuat saat pengujian berjalan
+generated/
+*.csv
+invalid.xlsx
+kategori_import.xlsx
