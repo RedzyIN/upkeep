@@ -1,0 +1,32 @@
+# Perlindungan file internal Upkeep untuk Apache.
+# Foto di uploads/ dan uploads_test/ dilindungi oleh .htaccess di folder masing-masing.
+Options -Indexes
+
+# Jangan tampilkan file sensitif/berkas dokumentasi/skema melalui web.
+<FilesMatch "^\.">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<FilesMatch "\.(sql|md|log|bak|ini|env|example)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Folder internal (pengujian, migrasi, seed, tool CLI, dokumentasi, .git)
+# tidak boleh diakses melalui web.
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteRule ^(?:tests|migrations|seeds|tools|docs|\.git)(?:/|$) - [F,L]
+  RewriteRule ^(?:koneksi(?:\.uji)?|config\.local)\.php$ - [F,L]
+</IfModule>
