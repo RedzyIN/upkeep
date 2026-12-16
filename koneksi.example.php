@@ -16,8 +16,11 @@
  * `config.local.php` yang mengembalikan array dengan kunci yang sama.
  *
  * MODE PENGUJIAN (UPKEEP_TESTING=1):
- *   - `config.local.php` DIABAIKAN sepenuhnya, sehingga konfigurasi
- *     operasional tidak pernah dipakai oleh pengujian.
+ *   - Aplikasi dan skrip pengujian selalu memakai `koneksi.uji.php` yang
+ *     ter-track Git. File `koneksi.php` (termasuk versi lama) tidak pernah
+ *     dimuat pada mode pengujian.
+ *   - `koneksi.uji.php` mengabaikan `config.local.php` sepenuhnya, sehingga
+ *     konfigurasi operasional tidak pernah dipakai oleh pengujian.
  *   - Nilai diambil dari DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS
  *     dengan default 127.0.0.1:3306 / db_upkeep_test / root / kosong.
  *   - Host wajib lokal (127.0.0.1, localhost, ::1) dan nama database
@@ -32,10 +35,6 @@
  *   Jika port MySQL Laragon berbeda, sesuaikan `port`.
  * ---------------------------------------------------------------------
  */
-
-// Penanda versi koneksi yang mendukung isolasi pengujian. tests/bootstrap.php
-// menolak koneksi.php lama yang tidak memiliki penanda ini (tanpa menimpanya).
-define("UPKEEP_KONEKSI_ISOLASI", true);
 
 $modeUji = getenv("UPKEEP_TESTING") === "1";
 

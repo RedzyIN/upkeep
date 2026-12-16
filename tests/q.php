@@ -1,11 +1,11 @@
 <?php
 // Helper uji: jalankan SQL pada database uji dan cetak hasil sebagai TSV.
-// Menolak berjalan bila mode pengujian tidak aktif, koneksi.php lama/tidak
-// aman, atau database bukan db_upkeep_test. Validasi konfigurasi berjalan
-// sebelum koneksi.php dibuka.
+// Menolak berjalan bila mode pengujian tidak aktif atau database bukan
+// db_upkeep_test. Mode pengujian selalu memakai koneksi.uji.php yang
+// ter-track; koneksi.php lokal tidak pernah dimuat.
 
 require __DIR__ . "/bootstrap.php";
-require __DIR__ . "/../koneksi.php";
+require __DIR__ . "/../koneksi.uji.php";
 
 try {
     $databaseAktif = (string) $pdo->query("SELECT DATABASE()")->fetchColumn();

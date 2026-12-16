@@ -87,15 +87,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Validasi koneksi.php SEBELUM membuka koneksi database apa pun.
+# Validasi mode pengujian SEBELUM membuka koneksi database apa pun.
 "$PHP_BIN" -r 'require "tests/bootstrap.php";' >/dev/null 2>"$DIR/koneksi.err" \
   || abort "Konfigurasi koneksi ditolak: $(cat "$DIR/koneksi.err")"
 
 # Cek port HTTP SEBELUM reset database atau menghapus folder upload uji.
-if curl -s --max-time 1 -o /dev/null "$BASE/index.php"; then
-  abort "Port $E2E_PORT sudah dipakai proses lain. Hentikan server itu atau set E2E_PORT ke port lain."
-fi
-if ! PORT_CHECK_OUT="$("$PHP_BIN" -r '$s=@stream_socket_server("tcp://127.0.0.1:".$argv[1], $e, $m); if(!$s){fwrite(STDERR, $m ?: "port tidak dapat dipakai"); exit(1);} fclose($s);' "$E2E_PORT" 2>&1)"; then
+# Hanya uji socket (probe koneksi dan bind), tanpa HTTP request, agar tidak
+# mengeksekusi aplikasi lain. Probe koneksi diperlukan karena bind bisa tetap
+# berhasil pada port yang sudah dipakai di Windows.
+if ! PORT_CHECK_OUT="$("$PHP_BIN" -r '
+$c=@stream_socket_client("tcp://127.0.0.1:".$argv[1], $e, $m, 1);
+if ($c) { fclose($c); fwrite(STDERR, "port ".$argv[1]." sudah menerima koneksi"); exit(1); }
+$s=@stream_socket_server("tcp://127.0.0.1:".$argv[1], $e, $m);
+if (!$s) { fwrite(STDERR, $m ?: "port tidak dapat dipakai"); exit(1); }
+fclose($s);
+' "$E2E_PORT" 2>&1)"; then
   abort "Port $E2E_PORT sudah dipakai proses lain ($PORT_CHECK_OUT). Hentikan server itu atau set E2E_PORT ke port lain."
 fi
 
@@ -497,7 +503,7 @@ curl -s -b "$DIR/jar_u4" -c "$DIR/jar_u4" -o "$DIR/login_lama.html" \
 has "Login dengan password lama gagal" "$DIR/login_lama.html" "Email atau password salah"
 
 # akses laporan user lain
-"$PHP_BIN" -r 'require "tests/bootstrap.php"; require "koneksi.php"; $s=$pdo->prepare("INSERT IGNORE INTO users (nama,email,password,role,tipe,no_induk,unit) VALUES (?,?,?,?,?,?,?)"); $s->execute(["Orang Lain","lain@kampus.test",password_hash("admin123",PASSWORD_DEFAULT),"user","mahasiswa","20249999","-"]);'
+"$PHP_BIN" -r 'require "tests/bootstrap.php"; require "koneksi.uji.php"; $s=$pdo->prepare("INSERT IGNORE INTO users (nama,email,password,role,tipe,no_induk,unit) VALUES (?,?,?,?,?,?,?)"); $s->execute(["Orang Lain","lain@kampus.test",password_hash("admin123",PASSWORD_DEFAULT),"user","mahasiswa","20249999","-"]);'
 code o "$BASE/auth/login.php" >/dev/null
 TOK=$(token "$DIR/out.html")
 curl -s -b "$DIR/jar_o" -c "$DIR/jar_o" -o /dev/null --data-urlencode "csrf=$TOK" \
@@ -585,7 +591,7 @@ done
 
 # ============ G. Transaksi & rollback ============
 ROLL=$("$PHP_BIN" -r '
-require "tests/bootstrap.php"; require "koneksi.php";
+require "tests/bootstrap.php"; require "koneksi.uji.php";
 $before = (int) $pdo->query("SELECT COUNT(*) FROM laporan")->fetchColumn();
 $pdo->beginTransaction();
 try {

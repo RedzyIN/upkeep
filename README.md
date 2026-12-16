@@ -101,6 +101,7 @@ upkeep/
 ├── index.php                  # Landing page + status layanan
 ├── init.php                   # session, BASE_URL, koneksi, auto-load includes/
 ├── koneksi.example.php        # Template konfigurasi database (di-commit)
+├── koneksi.uji.php            # Koneksi mode pengujian (ter-track)
 ├── koneksi.php                # Konfigurasi lokal (TIDAK di-commit)
 ├── config.local.php           # Opsional, override konfigurasi (TIDAK di-commit)
 ├── database.sql               # Skema + data contoh (instalasi baru)
@@ -179,7 +180,8 @@ Catatan:
   pernah menaruh kredensial asli di repository.
 - Koneksi memakai PDO dengan `ERRMODE_EXCEPTION`, `utf8mb4`, dan
   `EMULATE_PREPARES = false`.
-- Mode pengujian (`UPKEEP_TESTING=1`) mengabaikan `config.local.php`, hanya
+- Mode pengujian (`UPKEEP_TESTING=1`) selalu memakai `koneksi.uji.php` yang
+  ter-track (bukan `koneksi.php` lokal), mengabaikan `config.local.php`, hanya
   mengizinkan host lokal dan database `db_upkeep_test`, serta menyimpan foto
   ke `uploads_test/`. Lihat bagian [11. Pengujian](#11-pengujian).
 - Pesan gagal koneksi hanya menampilkan instruksi umum; detail teknis masuk
@@ -294,7 +296,7 @@ Aturan akses:
 | Ekstensi PHP | `pdo_mysql`, `fileinfo`, `mbstring`, `session`, `json`, `openssl` |
 | Database | MySQL 8.4.3 (instance sementara di `127.0.0.1:3307`) |
 | Alat bantu | Git Bash, `curl`, klien `mysql` |
-| Sintaks PHP | 32 file diperiksa dengan `php -l`, 0 error |
+| Sintaks PHP | 33 file diperiksa dengan `php -l`, 0 error |
 
 ### Pemeriksaan sintaks
 
@@ -327,6 +329,8 @@ UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8081 -t .
 
 Pada mode ini:
 
+- Aplikasi selalu memakai `koneksi.uji.php` yang ter-track Git; `koneksi.php`
+  lokal (termasuk versi lama) tidak pernah dimuat.
 - `config.local.php` diabaikan; koneksi memakai `DB_HOST`, `DB_PORT`,
   `DB_NAME`, `DB_USER`, `DB_PASS` dan ditolak bila host bukan lokal atau
   nama database bukan `db_upkeep_test`.
@@ -364,18 +368,21 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
    `MYSQL_BIN` tidak ditemukan. Pemeriksaan ini terjadi sebelum impor,
    reset database, atau penghapusan file.
    Port HTTP juga diperiksa sebelum reset database dan sebelum menghapus
-   `uploads_test/`. Bila port terpakai, skrip berhenti dengan exit code 2
-   tanpa mengubah database maupun folder uji.
-   Sebelum koneksi database dibuka, `tests/bootstrap.php` memeriksa
-   `koneksi.php`. File yang tidak ada, lama, atau tidak mendukung isolasi
-   (tanpa penanda `UPKEEP_KONEKSI_ISOLASI`) ditolak dengan exit code 2.
-   Skrip tidak pernah menimpa `koneksi.php`; perbarui manual dari
-   `koneksi.example.php` bila diperlukan.
-2. **Konfigurasi operasional diabaikan.** Dengan `UPKEEP_TESTING=1`,
-   `koneksi.php` / `koneksi.example.php` tidak membaca `config.local.php`
-   dan menolak host non-lokal atau database selain `db_upkeep_test`.
+   `uploads_test/` dengan uji socket (probe koneksi dan bind), tanpa HTTP
+   request ke server yang sedang berjalan. Bila port terpakai, skrip berhenti
+   dengan exit code 2 tanpa mengubah database maupun folder uji.
+   Mode `UPKEEP_TESTING=1` selalu memakai `koneksi.uji.php` yang ter-track
+   Git, baik lewat aplikasi HTTP maupun skrip pengujian. `koneksi.php` lokal
+   (termasuk versi lama) tidak pernah dimuat, sehingga tidak dapat membuka
+   koneksi operasional. `tests/bootstrap.php` memeriksa mode pengujian dan
+   keberadaan `koneksi.uji.php` sebelum koneksi dibuka. Skrip tidak pernah
+   menimpa `koneksi.php`.
+2. **Konfigurasi operasional diabaikan.** `koneksi.uji.php` tidak membaca
+   `config.local.php` dan menolak host non-lokal atau database selain
+   `db_upkeep_test` sebelum PDO dibuat. Mode normal tetap memakai
+   `koneksi.php` seperti sebelumnya.
 3. **Helper query ikut menolak.** `tests/q.php` menjalankan
-   `tests/bootstrap.php` sebelum membuka `koneksi.php`, lalu menolak bila
+   `tests/bootstrap.php`, memuat `koneksi.uji.php`, lalu menolak bila
    database aktif bukan `db_upkeep_test`.
 4. **Database uji di-reset.** Hanya `db_upkeep_test` yang diimpor ulang
    dari `database.sql` di awal setiap putaran, sehingga pengujian dapat

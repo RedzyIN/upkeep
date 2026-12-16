@@ -9,16 +9,22 @@
   define("BASE_URL", rtrim(str_replace($docRoot, "", $root), "/") . "/");
 
   // Konfigurasi koneksi wajib tersedia sebelum halaman lain dimuat.
-  if (!is_file(__DIR__ . "/koneksi.php")) {
+  // Mode pengujian selalu memakai implementasi ter-track koneksi.uji.php
+  // sehingga koneksi.php lokal (termasuk versi lama) tidak pernah dimuat.
+  $modeUji = getenv("UPKEEP_TESTING") === "1";
+  $fileKoneksi = __DIR__ . ($modeUji ? "/koneksi.uji.php" : "/koneksi.php");
+
+  if (!is_file($fileKoneksi)) {
     http_response_code(500);
     header("Content-Type: text/plain; charset=utf-8");
-    die(
-      "File koneksi.php belum ada. Salin koneksi.example.php menjadi koneksi.php " .
-      "lalu sesuaikan host, nama database, user, dan password. Lihat README.md."
+    die($modeUji
+      ? "File koneksi.uji.php tidak ditemukan. File ini ter-track Git dan wajib ada untuk mode pengujian."
+      : "File koneksi.php belum ada. Salin koneksi.example.php menjadi koneksi.php " .
+        "lalu sesuaikan host, nama database, user, dan password. Lihat README.md."
     );
   }
 
-  require_once __DIR__ . "/koneksi.php";
+  require_once $fileKoneksi;
 
   // Muat semua file di folder includes/ otomatis (tinggal taruh file baru di sana)
   foreach (glob(__DIR__ . "/includes/*.php") as $file) {
