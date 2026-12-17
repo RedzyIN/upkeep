@@ -135,6 +135,12 @@ CONF="$DIR_UNIX/httpd_ssl.conf"
   printf 'LoadModule mime_module "%s/mod_mime.so"\n' "$MODULES_DIR"
   printf 'LoadModule dir_module "%s/mod_dir.so"\n' "$MODULES_DIR"
   printf 'LoadModule log_config_module "%s/mod_log_config.so"\n' "$MODULES_DIR"
+  if [ -f "$MODULES_DIR/mod_alias.so" ]; then
+    printf 'LoadModule alias_module "%s/mod_alias.so"\n' "$MODULES_DIR"
+  fi
+  if [ -f "$MODULES_DIR/mod_rewrite.so" ]; then
+    printf 'LoadModule rewrite_module "%s/mod_rewrite.so"\n' "$MODULES_DIR"
+  fi
   printf 'LoadModule socache_shmcb_module "%s/mod_socache_shmcb.so"\n' "$MODULES_DIR"
   printf 'LoadModule ssl_module "%s/mod_ssl.so"\n' "$MODULES_DIR"
   if [ -f "${PHP_DIR_WIN}/libcrypto-3-x64.dll" ]; then
@@ -233,6 +239,12 @@ if [ "$S" = "403" ]; then ok "Akses langsung uploads_test tetap ditolak (403) me
 
 S="$(curl -sk -o /dev/null -w '%{http_code}' "$BASE/uploads/")"
 if [ "$S" = "403" ]; then ok "Akses langsung uploads tetap ditolak (403) melalui HTTPS"; else bad "Akses langsung uploads tetap ditolak (403) melalui HTTPS" "status=$S"; fi
+
+S="$(curl -sk -o /dev/null -w '%{http_code}' "$BASE/database.sql")"
+if [ "$S" = "403" ]; then ok "Akses langsung database.sql ditolak (403) melalui HTTPS"; else bad "Akses langsung database.sql ditolak (403) melalui HTTPS" "status=$S"; fi
+
+S="$(curl -sk -o /dev/null -w '%{http_code}' "$BASE/tests/e2e.sh")"
+if [ "$S" = "403" ]; then ok "Akses langsung tests/e2e.sh ditolak (403) melalui HTTPS"; else bad "Akses langsung tests/e2e.sh ditolak (403) melalui HTTPS" "status=$S"; fi
 
 echo "----------------------------------------"
 printf 'TOTAL PASS=%d FAIL=%d SKIPPED=0\n' "$PASS" "$FAIL"

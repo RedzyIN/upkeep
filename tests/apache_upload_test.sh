@@ -143,6 +143,20 @@ bersihkan_upload_test
 siapkan_upload_test
 ISOLATED_OK=1
 
+# Salinan proyek terisolasi: foto nyata di uploads/ mode normal diuji di sini,
+# bukan di folder uploads/ operasional proyek.
+ISO_UNIX="$DIR_UNIX/isolasi_proyek"
+ISO_WIN="$WIN/isolasi_proyek"
+mkdir -p "$ISO_UNIX" || abort "Gagal membuat salinan proyek terisolasi."
+( cd "$ROOT" && tar --exclude='./.git' --exclude='./uploads_test' --exclude='./tests/browser/node_modules' --exclude='./tmp' --exclude='./uploads/*' -cf - . ) \
+  | ( cd "$ISO_UNIX" && tar -xf - ) || abort "Gagal menyalin proyek ke folder terisolasi."
+mkdir -p "$ISO_UNIX/uploads" "$ISO_UNIX/uploads_test"
+cp "$ROOT/uploads/.htaccess" "$ISO_UNIX/uploads/.htaccess" \
+  || abort "Gagal memasang .htaccess di uploads salinan terisolasi."
+cp "$ROOT/uploads_test/.htaccess" "$ISO_UNIX/uploads_test/.htaccess" \
+  || abort "Gagal memasang .htaccess di uploads_test salinan terisolasi."
+printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82' > "$ISO_UNIX/uploads/foto_operasional_uji.png"
+
 CONF="$DIR_UNIX/httpd.conf"
 {
   printf 'ServerRoot "%s"\n' "$HTTPD_DIR_WIN"
@@ -158,6 +172,12 @@ CONF="$DIR_UNIX/httpd.conf"
   printf 'LoadModule mime_module "%s/mod_mime.so"\n' "$MODULES_DIR"
   printf 'LoadModule dir_module "%s/mod_dir.so"\n' "$MODULES_DIR"
   printf 'LoadModule log_config_module "%s/mod_log_config.so"\n' "$MODULES_DIR"
+  if [ -f "$MODULES_DIR/mod_alias.so" ]; then
+    printf 'LoadModule alias_module "%s/mod_alias.so"\n' "$MODULES_DIR"
+  fi
+  if [ -f "$MODULES_DIR/mod_rewrite.so" ]; then
+    printf 'LoadModule rewrite_module "%s/mod_rewrite.so"\n' "$MODULES_DIR"
+  fi
   if [ -f "${PHP_DIR_WIN}/libcrypto-3-x64.dll" ]; then
     printf 'LoadFile "%s/libcrypto-3-x64.dll"\n' "$PHP_DIR_WIN"
   fi
@@ -177,6 +197,14 @@ CONF="$DIR_UNIX/httpd.conf"
   printf '  Require all granted\n'
   printf '  DirectoryIndex index.php\n'
   printf '</Directory>\n'
+  # Salinan proyek terisolasi untuk menguji uploads/ mode normal (foto nyata)
+  # tanpa menyentuh folder uploads/ operasional.
+  printf 'Alias /isolasi "%s"\n' "$ISO_WIN"
+  printf '<Directory "%s">\n' "$ISO_WIN"
+  printf '  AllowOverride All\n'
+  printf '  Options FollowSymLinks\n'
+  printf '  Require all granted\n'
+  printf '</Directory>\n'
 } > "$CONF"
 
 "$HTTPD_BIN_ABS" -f "$CONF" -t > "$DIR_UNIX/httpd_test.log" 2>&1 \
@@ -184,6 +212,11 @@ CONF="$DIR_UNIX/httpd.conf"
 
 "$HTTPD_BIN_ABS" -f "$CONF" -X > "$DIR_UNIX/apache.log" 2>&1 &
 SERVER_PID=$!
+
+# Prasyarat proteksi tidak boleh diam-diam nonaktif: pastikan modul wajib
+# benar-benar termuat pada konfigurasi Apache yang dipakai.
+"$HTTPD_BIN_ABS" -f "$CONF" -M > "$DIR_UNIX/modules.txt" 2>&1 \
+  || abort "Gagal membaca daftar modul Apache: $(cat "$DIR_UNIX/modules.txt")"
 
 READY=0
 for _ in $(seq 1 50); do
@@ -251,11 +284,53 @@ else
 fi
 
 # Direktori Apache harus punya AllowOverride aktif; buktikan lewat 403 nyata.
+grep -qi 'rewrite_module' "$DIR_UNIX/modules.txt" \
+  && ok "mod_rewrite termuat pada Apache uji" \
+  || bad "mod_rewrite termuat pada Apache uji" "rewrite_module tidak ada di daftar modul"
+grep -qi 'alias_module' "$DIR_UNIX/modules.txt" \
+  && ok "mod_alias termuat pada Apache uji" \
+  || bad "mod_alias termuat pada Apache uji" "alias_module tidak ada di daftar modul"
+grep -q 'AllowOverride All' "$ROOT/deploy/apache-upkeep.conf.example" \
+  && ok "Contoh konfigurasi Apache produksi memakai AllowOverride All" \
+  || bad "Contoh konfigurasi Apache produksi memakai AllowOverride All" "AllowOverride All tidak ada"
+grep -q 'Require all denied' "$ROOT/deploy/apache-upkeep.conf.example" \
+  && ok "Contoh konfigurasi Apache produksi memuat aturan penolakan berlapis" \
+  || bad "Contoh konfigurasi Apache produksi memuat aturan penolakan berlapis" "Require all denied tidak ada"
+for d in tests migrations seeds tools docs; do
+  if [ -f "$ROOT/$d/.htaccess" ] && grep -q 'Require all denied' "$ROOT/$d/.htaccess"; then
+    ok "$d/.htaccess terpasang (Require all denied)"
+  else
+    bad "$d/.htaccess terpasang (Require all denied)" "berkas hilang/tidak valid"
+  fi
+done
+
+grep -q 'RedirectMatch 403' "$ROOT/.htaccess" \
+  && ok "Root .htaccess memuat lapis mod_alias tanpa mod_rewrite" \
+  || bad "Root .htaccess memuat lapis mod_alias tanpa mod_rewrite" "RedirectMatch tidak ada"
+
 S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/uploads/")
 check "Akses langsung ke folder uploads ditolak Apache (403)" "$S" "403"
 
+# REV-013: file internal nyata tidak boleh dapat diakses melalui Apache.
+for p in database.sql README.md koneksi.php config.local.php koneksi.uji.php koneksi.example.php \
+  .git/HEAD tests/e2e.sh tests/browser/harness.js \
+  migrations/2026-12-06_riwayat_status_user_id.sql seeds/demo.sql \
+  tools/create_admin.php docs/screenshots/01-landing-desktop.png; do
+  S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/$p")
+  check "Akses langsung $p ditolak Apache (403)" "$S" "403"
+done
+
+# Foto nyata di uploads/ mode normal pada salinan proyek terisolasi.
+S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/isolasi/uploads/foto_operasional_uji.png")
+check "Akses langsung foto di uploads/ (salinan terisolasi) ditolak Apache (403)" "$S" "403"
+S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/isolasi/uploads/")
+check "Akses langsung folder uploads/ (salinan terisolasi) ditolak Apache (403)" "$S" "403"
+
 S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/uploads_test/$NEWFOTO")
 check "Akses langsung ke foto nyata di uploads_test ditolak Apache (403)" "$S" "403"
+
+S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/database.sql")
+check "Akses database.sql melalui Apache ditolak (403)" "$S" "403"
 
 S=$(curl -s -b "$DIR_UNIX/jar_pel" -c "$DIR_UNIX/jar_pel" -o /dev/null -w "%{http_code}" \
   "$BASE/uploads_test/$NEWFOTO")

@@ -2,6 +2,16 @@
 # Sesuaikan nama domain, path proyek, user PHP, dan lokasi sertifikat TLS.
 # Contoh ini memakai mod_php. Bila memakai PHP-FPM, ganti blok php_admin_*
 # dengan konfigurasi pool PHP-FPM yang setara.
+#
+# Prasyarat keamanan (REV-013):
+#   - mod_rewrite dan mod_alias termuat (periksa: httpd -M | grep -E 'rewrite_module|alias_module').
+#   - AllowOverride All pada <Directory> ATAU aturan <LocationMatch>/<FilesMatch>
+#     di bawah tetap aktif. Proteksi file internal tidak boleh nonaktif diam-diam:
+#     root .htaccess memakai Require all denied per folder, RedirectMatch (mod_alias),
+#     dan RewriteRule (mod_rewrite). Tanpa AllowOverride All, hanya blok
+#     <LocationMatch>/<FilesMatch> di bawah yang melindungi.
+#   - Verifikasi setelah deploy: curl -I https://<domain>/database.sql harus 403,
+#     curl -I https://<domain>/tests/e2e.sh harus 403, dan /index.php harus 200.
 
 <VirtualHost *:80>
     ServerName upkeep.example.ac.id

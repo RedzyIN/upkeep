@@ -1,5 +1,11 @@
-# Perlindungan file internal Upkeep untuk Apache.
+# Perlindungan file internal Upkeep untuk Apache 2.4.
+# Prasyarat: AllowOverride All (atau aturan ekuivalen di vhost, lihat
+# deploy/apache-upkeep.conf.example). Proteksi berlapis:
+#   1) .htaccess di setiap folder internal (Require all denied) - tanpa mod_rewrite.
+#   2) RedirectMatch (mod_alias) untuk .git dan file konfigurasi - tanpa mod_rewrite.
+#   3) RewriteRule (mod_rewrite) sebagai lapis tambahan.
 # Foto di uploads/ dan uploads_test/ dilindungi oleh .htaccess di folder masing-masing.
+# Bila mod_rewrite tidak aktif, lapis 1 dan 2 tetap menolak akses.
 Options -Indexes
 
 # Jangan tampilkan file sensitif/berkas dokumentasi/skema melalui web.
@@ -23,10 +29,17 @@ Options -Indexes
   </IfModule>
 </FilesMatch>
 
+# Lapis kedua tanpa mod_rewrite (mod_alias): folder internal, .git, dan
+# file konfigurasi database.
+<IfModule mod_alias.c>
+  RedirectMatch 403 (?i)/(tests|migrations|seeds|tools|docs|\.git)(/|$)
+  RedirectMatch 403 (?i)/(koneksi(\.uji|\.example)?|config\.local)\.php$
+</IfModule>
+
 # Folder internal (pengujian, migrasi, seed, tool CLI, dokumentasi, .git)
 # tidak boleh diakses melalui web.
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteRule ^(?:tests|migrations|seeds|tools|docs|\.git)(?:/|$) - [F,L]
-  RewriteRule ^(?:koneksi(?:\.uji)?|config\.local)\.php$ - [F,L]
+  RewriteRule ^(?:koneksi(?:\.uji|\.example)?|config\.local)\.php$ - [F,L]
 </IfModule>
