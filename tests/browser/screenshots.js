@@ -3,31 +3,14 @@ const { chromium } = require('playwright');
 const path = require('path');
 const fs = require('fs');
 
-const os = require('os');
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:8082';
-const ROOT = process.env.UPKEEP_ROOT || path.resolve(__dirname, '..', '..');
-const DB_HOST = process.env.DB_HOST || '127.0.0.1';
-const DB_PORT = process.env.DB_PORT || '3307';
-const DB_USER = process.env.DB_USER || 'root';
-const DB_PASS = process.env.DB_PASS || '';
+const harness = require('./harness');
+let BASE = '';
+const ROOT = harness.ROOT;
 const CHROME = process.env.CHROME_PATH || '';
 function launchOpts() {
   const opts = { headless: true, args: ['--no-sandbox'] };
   if (CHROME && fs.existsSync(CHROME)) opts.executablePath = CHROME;
   return opts;
-}
-function resetTestEnv() {
-  const uploads = path.join(ROOT, 'uploads_test');
-  if (fs.existsSync(uploads)) {
-    for (const f of fs.readdirSync(uploads)) {
-      if (f === '.htaccess') continue;
-      fs.rmSync(path.join(uploads, f), { recursive: true, force: true });
-    }
-  }
-  const env = { ...process.env, UPKEEP_TESTING: '1', DB_HOST, DB_PORT, DB_NAME: 'db_upkeep_test', DB_USER, DB_PASS };
-  const r = spawnSync('bash', [path.join(ROOT, 'tests', 'reset_database.sh')], { cwd: ROOT, env, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error('reset_database.sh gagal: ' + (r.stderr || r.stdout));
-  console.log('Database uji db_upkeep_test di-reset.');
 }
 const SHOTS = process.env.SHOTS_DIR || path.join(ROOT, 'docs', 'screenshots');
 const FIX = path.join(__dirname, 'fixtures');
@@ -50,7 +33,9 @@ async function shot(page, name) {
 }
 
 (async () => {
-  resetTestEnv();
+  const testEnv = await harness.prepareBrowserEnv();
+  BASE = testEnv.base;
+  console.log('Server uji tervalidasi: ' + BASE + ' (db_upkeep_test, uploads_test).');
   const browser = await chromium.launch(launchOpts());
 
   // Visitor
@@ -155,4 +140,5 @@ async function shot(page, name) {
   await ca.close();
 
   await browser.close();
+  testEnv.stop();
 })().catch(e => { console.error('FATAL', e); process.exit(1); });

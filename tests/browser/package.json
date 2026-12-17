@@ -3,6 +3,7 @@
   "private": true,
   "description": "Pengujian browser Upkeep dengan Playwright (database uji db_upkeep_test)",
   "scripts": {
+    "test:isolation": "node isolation_test.js",
     "test:flow": "node flow.js",
     "test:responsive": "node responsive.js",
     "screenshots": "node screenshots.js"

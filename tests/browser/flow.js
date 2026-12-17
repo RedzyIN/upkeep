@@ -5,30 +5,18 @@ const path = require('path');
 const XLSX = require('xlsx');
 
 const os = require('os');
-const BASE = process.env.BASE_URL || 'http://127.0.0.1:8082';
-const ROOT = process.env.UPKEEP_ROOT || path.resolve(__dirname, '..', '..');
-const DB_HOST = process.env.DB_HOST || '127.0.0.1';
-const DB_PORT = process.env.DB_PORT || '3307';
-const DB_USER = process.env.DB_USER || 'root';
-const DB_PASS = process.env.DB_PASS || '';
+const harness = require('./harness');
+let BASE = '';
+const ROOT = harness.ROOT;
+const DB_HOST = harness.DB_HOST;
+const DB_PORT = harness.DB_PORT;
+const DB_USER = harness.DB_USER;
+const DB_PASS = harness.DB_PASS;
 const CHROME = process.env.CHROME_PATH || '';
 function launchOpts() {
   const opts = { headless: true, args: ['--no-sandbox'] };
   if (CHROME && fs.existsSync(CHROME)) opts.executablePath = CHROME;
   return opts;
-}
-function resetTestEnv() {
-  const uploads = path.join(ROOT, 'uploads_test');
-  if (fs.existsSync(uploads)) {
-    for (const f of fs.readdirSync(uploads)) {
-      if (f === '.htaccess') continue;
-      fs.rmSync(path.join(uploads, f), { recursive: true, force: true });
-    }
-  }
-  const env = { ...process.env, UPKEEP_TESTING: '1', DB_HOST, DB_PORT, DB_NAME: 'db_upkeep_test', DB_USER, DB_PASS };
-  const r = spawnSync('bash', [path.join(ROOT, 'tests', 'reset_database.sh')], { cwd: ROOT, env, encoding: 'utf8' });
-  if (r.status !== 0) throw new Error('reset_database.sh gagal: ' + (r.stderr || r.stdout));
-  console.log('Database uji db_upkeep_test di-reset.');
 }
 const UPLOADS = path.join(ROOT, 'uploads_test');
 const FIX = path.join(__dirname, 'fixtures');
@@ -92,7 +80,9 @@ async function logout(page) {
 }
 
 (async () => {
-  resetTestEnv();
+  const testEnv = await harness.prepareBrowserEnv();
+  BASE = testEnv.base;
+  console.log('Server uji tervalidasi: ' + BASE + ' (db_upkeep_test, uploads_test).');
   const browser = await chromium.launch(launchOpts());
 
   // ================= VISITOR =================
@@ -423,6 +413,9 @@ async function logout(page) {
   fs.writeFileSync(path.join(FIX, 'bukan_excel.csv'), 'Nama\nCSV tidak didukung\n');
 
   await pa.goto(BASE + '/dashboard/import.php', { waitUntil: 'domcontentloaded' });
+  const importText = await pa.textContent('body');
+  check('Petunjuk import menyebut satu kolom bernama Nama', importText.includes('satu kolom bernama Nama'), '');
+  check('Petunjuk import tidak menyebut kolom Judul/Lokasi/Kategori', !importText.includes('kolom Judul') && !importText.includes('kolom Lokasi'), '');
   await pa.waitForFunction(() => typeof window.XLSX !== 'undefined' || true);
   await pa.setInputFiles('#fileExcel', path.join(FIX, 'invalid.xlsx'));
   await pa.waitForFunction(() => document.getElementById('pesanUpload').textContent.length > 0, null, { timeout: 20000 }).catch(() => {});
@@ -508,6 +501,7 @@ async function logout(page) {
 
   await ctxA.close();
   await browser.close();
+  testEnv.stop();
 
   // ===== Summary =====
   console.log('----------------------------------------');

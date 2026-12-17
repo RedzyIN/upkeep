@@ -199,6 +199,20 @@ code() { # $1 jar, $2 path
   curl -s -b "$DIR/jar_$1" -c "$DIR/jar_$1" -o "$DIR/out.html" -w "%{http_code}" "$2"
 }
 
+# ============ A00. REV-012: probe lingkungan server uji ============
+PROBE="$(curl -s "$BASE/__upkeep_test_probe")"
+printf '%s' "$PROBE" | grep -q '"testing":true' && ok "Probe server uji: mode pengujian aktif" || bad "Probe server uji: mode pengujian aktif" "$PROBE"
+printf '%s' "$PROBE" | grep -q '"db_name_env":"db_upkeep_test"' && ok "Probe server uji: nama database uji" || bad "Probe server uji: nama database uji" "$PROBE"
+printf '%s' "$PROBE" | grep -q '"connected":true' && ok "Probe server uji: terhubung ke MySQL uji" || bad "Probe server uji: terhubung ke MySQL uji" "$PROBE"
+printf '%s' "$PROBE" | grep -q '"active_database":"db_upkeep_test"' && ok "Probe server uji: database aktif db_upkeep_test" || bad "Probe server uji: database aktif db_upkeep_test" "$PROBE"
+printf '%s' "$PROBE" | grep -q '"upload_dir":"uploads_test"' && ok "Probe server uji: folder upload uploads_test" || bad "Probe server uji: folder upload uploads_test" "$PROBE"
+
+# Router php -S menolak file/folder internal (lapis router, tanpa Apache).
+for p in database.sql README.md koneksi.php koneksi.uji.php koneksi.example.php config.local.php .git/HEAD tests/e2e.sh uploads_test/; do
+  S=$(curl -s -o /dev/null -w "%{http_code}" "$BASE/$p")
+  check "Router php -S menolak akses langsung $p (403)" "$S" "403"
+done
+
 # ============ A0. UPK-005: cookie session ============
 curl -s -D "$DIR/cookie_headers.txt" -o /dev/null -c "$DIR/jar_cookie" "$BASE/auth/login.php"
 grep -qi "HttpOnly" "$DIR/cookie_headers.txt" && ok "Cookie session memiliki HttpOnly" || bad "Cookie session memiliki HttpOnly" "header=$(tr -d '\\r' < "$DIR/cookie_headers.txt" | grep -i Set-Cookie)"
@@ -786,6 +800,71 @@ curl -s -b "$DIR/jar_a" -c "$DIR/jar_a" -o "$DIR/import_invalid.html" -H "Conten
   -d '{"jenis":"kategori","baris":["", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]}' "$BASE/dashboard/import.php"
 check "Import baris tidak valid tidak menambah data" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM kategori WHERE nama LIKE 'AAAA%';")" "0"
 grep -q '"berhasil":0' "$DIR/import_invalid.html" && ok "Import melaporkan 0 baris berhasil" || bad "Import melaporkan 0 berhasil" "$(cat "$DIR/import_invalid.html")"
+
+# ============ F2b. UPK-007: validasi judul 5–150 karakter ============
+JUDUL4="abcd"
+JUDUL5="abcde"
+JUDUL150="$(printf 'J%.0s' $(seq 1 150))"
+JUDUL151="$(printf 'K%.0s' $(seq 1 151))"
+DESKRIPSI_JUDUL="Deskripsi laporan untuk menguji batas panjang judul laporan."
+code u "$BASE/dashboard/tambah_laporan.php" >/dev/null
+TOK=$(token "$DIR/out.html")
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/judul4.html" -w "%{http_code}" \
+  -F "csrf=$TOK" -F "judul=$JUDUL4" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/tambah_laporan.php")
+check "Judul 4 karakter ditolak server (form tetap)" "$S" "200"
+has "Pesan validasi judul 5–150 tampil untuk 4 karakter" "$DIR/judul4.html" "5–150"
+check "Judul 4 karakter tidak tersimpan" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM laporan WHERE judul='$JUDUL4';")" "0"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/judul151.html" -w "%{http_code}" \
+  -F "csrf=$TOK" -F "judul=$JUDUL151" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/tambah_laporan.php")
+check "Judul 151 karakter ditolak server (form tetap)" "$S" "200"
+has "Pesan validasi judul 5–150 tampil untuk 151 karakter" "$DIR/judul151.html" "5–150"
+check "Judul 151 karakter tidak tersimpan" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM laporan WHERE judul='$JUDUL151';")" "0"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" \
+  -F "csrf=$TOK" -F "judul=$JUDUL5" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/tambah_laporan.php")
+check "Judul 5 karakter diterima (302)" "$S" "302"
+check "Judul 5 karakter tersimpan" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM laporan WHERE judul='$JUDUL5';")" "1"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" \
+  -F "csrf=$TOK" -F "judul=$JUDUL150" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/tambah_laporan.php")
+check "Judul 150 karakter diterima (302)" "$S" "302"
+check "Judul 150 karakter tersimpan" "$("$PHP_BIN" tests/q.php "SELECT COUNT(*) FROM laporan WHERE judul='$JUDUL150';")" "1"
+
+JEDIT4="abcd"
+JEDIT5="xyz12"
+JEDIT150="$(printf 'E%.0s' $(seq 1 150))"
+JEDIT151="$(printf 'F%.0s' $(seq 1 151))"
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/edit_j4.html" -w "%{http_code}" \
+  -F "csrf=$TOK" -F "id=$EID" -F "judul=$JEDIT4" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/edit.php?id=$EID")
+check "Edit judul 4 karakter ditolak server (form tetap)" "$S" "200"
+has "Pesan validasi judul 5–150 tampil di edit untuk 4 karakter" "$DIR/edit_j4.html" "5–150"
+check "Edit judul 4 karakter tidak mengubah database" "$("$PHP_BIN" tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "Judul laporan setelah diedit"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o "$DIR/edit_j151.html" -w "%{http_code}" \
+  -F "csrf=$TOK" -F "id=$EID" -F "judul=$JEDIT151" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/edit.php?id=$EID")
+check "Edit judul 151 karakter ditolak server (form tetap)" "$S" "200"
+has "Pesan validasi judul 5–150 tampil di edit untuk 151 karakter" "$DIR/edit_j151.html" "5–150"
+check "Edit judul 151 karakter tidak mengubah database" "$("$PHP_BIN" tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "Judul laporan setelah diedit"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" \
+  -F "csrf=$TOK" -F "id=$EID" -F "judul=$JEDIT5" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/edit.php?id=$EID")
+check "Edit judul 5 karakter diterima (302)" "$S" "302"
+check "Edit judul 5 karakter tersimpan" "$("$PHP_BIN" tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "$JEDIT5"
+
+S=$(curl -s -b "$DIR/jar_u" -c "$DIR/jar_u" -o /dev/null -w "%{http_code}" \
+  -F "csrf=$TOK" -F "id=$EID" -F "judul=$JEDIT150" -F "kategori_id=$KAT" -F "lokasi_id=$LOK" \
+  -F "prioritas=sedang" -F "deskripsi=$DESKRIPSI_JUDUL" "$BASE/dashboard/edit.php?id=$EID")
+check "Edit judul 150 karakter diterima (302)" "$S" "302"
+check "Edit judul 150 karakter tersimpan" "$("$PHP_BIN" tests/q.php "SELECT judul FROM laporan WHERE id=$EID;")" "$JEDIT150"
 
 # ============ F3. UPK-004: kompatibilitas foto lama ============
 LEGACY_FOTO="legacy_lama_$(date +%s).png"
