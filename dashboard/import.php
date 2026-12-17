@@ -205,9 +205,11 @@ require "../header.php";
         <div class="text-sm text-blue-900">
             <p class="font-semibold">Petunjuk Import</p>
             <p class="mt-1">
-                Gunakan template yang disediakan. Isi kolom Judul, Lokasi,
-                Kategori, Prioritas, dan Deskripsi. Pastikan data sudah benar
-                sebelum melanjutkan.
+                Pilih jenis data (Kategori atau Lokasi), lalu unggah file Excel
+                <strong>.xlsx</strong> dengan satu kolom bernama <strong>Nama</strong>.
+                Template dapat diunduh lewat tombol Download Template. Setiap
+                baris berisi satu nama; baris kosong, nama duplikat, atau nama
+                yang terlalu panjang dilewati. Maksimal 1000 baris per import.
             </p>
         </div>
     </div>
@@ -270,11 +272,7 @@ require "../header.php";
                 <thead class="bg-gray-50">
                     <tr>
                         <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">No.</th>
-                        <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Judul</th>
-                        <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Lokasi</th>
-                        <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Kategori</th>
-                        <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Prioritas</th>
-                        <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Deskripsi</th>
+                        <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Nama</th>
                         <th class="whitespace-nowrap px-4 py-3 font-semibold text-gray-700">Validasi</th>
                     </tr>
                 </thead>

@@ -120,12 +120,12 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         ["options" => ["min_range" => 1]]
     );
 
-    // Validasi judul.
+    // Validasi judul (sama dengan tambah_laporan.php: 5–150 karakter).
     if (
-        $judulInput === "" ||
+        mb_strlen($judulInput) < 5 ||
         mb_strlen($judulInput) > 150
     ) {
-        $error = "Judul wajib diisi dan maksimal 150 karakter.";
+        $error = "Judul harus berisi 5–150 karakter.";
     }
 
     // Validasi kategori dan lokasi.
@@ -401,11 +401,13 @@ $inp = "w-full rounded-md border border-black/20 bg-white px-3 py-2.5 text-sm fo
                 id="judul"
                 name="judul"
                 type="text"
+                minlength="5"
                 maxlength="150"
                 required
                 value="<?= e($judulInput) ?>"
                 class="<?= $inp ?>"
             >
+            <p class="mt-1 text-xs text-slate-500">Judul harus berisi 5–150 karakter.</p>
         </div>
 
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

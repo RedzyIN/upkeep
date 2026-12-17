@@ -264,7 +264,7 @@ require "../header.php";
       <div class="mb-5">
         <label for="judul" class="mb-1.5 block text-sm font-semibold">Judul laporan <span class="text-red-600">*</span></label>
         <input
-          type="text" id="judul" name="judul" maxlength="150" required
+          type="text" id="judul" name="judul" minlength="5" maxlength="150" required
           value="<?= e($old["judul"]) ?>"
           placeholder="Contoh: AC tidak dingin"
           class="<?= $inp ?>"
