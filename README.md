@@ -80,8 +80,9 @@ MySQL (lihat bagian [Pengujian](#11-pengujian)).
   perhatian".
 - Rekap per periode dengan export Excel (SheetJS) dan PDF (jsPDF) yang
   dijalankan di browser.
-- Import kategori/lokasi dari file Excel/CSV (data divalidasi sebelum
-  disimpan; baris tidak valid dilewati).
+- Import kategori/lokasi dari file Excel `.xlsx` dengan satu kolom
+  bernama `Nama` (template disediakan; baris kosong, duplikat, atau nama
+  terlalu panjang dilewati). CSV tidak didukung.
 
 **Status layanan publik**
 
@@ -108,8 +109,8 @@ langsung oleh Apache/Nginx atau `php -S`.
 upkeep/
 ├── index.php                  # Landing page + status layanan
 ├── init.php                   # session, BASE_URL, koneksi, auto-load includes/
-├── .htaccess                  # Proteksi file internal & folder bukan publik (Apache)
-├── router.php                 # Router php -S: blokir uploads/ dan file/folder internal
+├── .htaccess                  # Proteksi berlapis file internal (Require, mod_alias, mod_rewrite)
+├── router.php                 # Router php -S: blokir uploads/, file/folder internal, probe uji
 ├── koneksi.example.php        # Template konfigurasi database (di-commit)
 ├── koneksi.uji.php            # Koneksi mode pengujian (ter-track)
 ├── koneksi.php                # Konfigurasi lokal (TIDAK di-commit)
@@ -145,19 +146,26 @@ upkeep/
 ├── assets/js/                 # JavaScript per halaman
 ├── deploy/
 │   └── apache-upkeep.conf.example # Contoh vhost Apache 2.4 produksi (HTTPS)
-├── docs/screenshots/          # Screenshot bukti pengujian browser
+├── docs/                      # docs/.htaccess menolak akses web; berisi screenshots/
 ├── data/                      # data_unm.php (fakultas/jurusan), dummy.php (nonaktif)
-├── uploads/                   # Foto unggahan (akses langsung ditolak)
+├── uploads/                   # Foto unggahan (akses langsung ditolak via .htaccess)
 ├── uploads_test/              # Foto pengujian + .htaccess pelindung (isi diabaikan Git)
-└── tests/                     # Uji end-to-end, Apache, HTTPS, reset & uji instalasi DB
-    ├── e2e.sh
-    ├── apache_upload_test.sh
-    ├── https_secure_cookie_test.sh
-    ├── db_install_test.sh
-    ├── reset_database.sh
-    ├── password_input_test.php
-    ├── session_security_test.php
-    └── browser/               # Uji browser Playwright (flow, responsive, screenshots)
+├── tests/                     # Uji end-to-end, Apache, HTTPS, reset & uji instalasi DB
+│   ├── .htaccess              # Folder internal ditolak (Require all denied)
+│   ├── e2e.sh
+│   ├── apache_upload_test.sh
+│   ├── https_secure_cookie_test.sh
+│   ├── db_install_test.sh
+│   ├── reset_database.sh
+│   ├── password_input_test.php
+│   ├── session_security_test.php
+│   └── browser/               # Uji browser Playwright + harness isolasi
+│       ├── harness.js         # Validasi target + server uji milik harness (REV-012)
+│       ├── isolation_test.js  # Kontrol negatif isolasi browser test
+│       ├── flow.js  responsive.js  screenshots.js
+├── migrations/.htaccess       # Folder internal ditolak
+├── seeds/.htaccess            # Folder internal ditolak
+├── tools/.htaccess            # Folder internal ditolak
 ```
 
 ## 5. Persyaratan
@@ -419,12 +427,21 @@ MYSQL_BIN=/path/ke/mysql DB_PORT=3307 bash tests/apache_upload_test.sh
 ```
 
 Skrip membuat konfigurasi Apache sementara (port default `8099`, dapat
-diubah lewat `APACHE_TEST_PORT`) dan memakai database uji `db_upkeep_test`.
-Skrip memeriksa: aplikasi berjalan di Apache, unggah foto nyata ke
-`uploads_test/`, akses langsung ke `uploads/` dan `uploads_test/` ditolak
-(403) termasuk saat sudah login, endpoint foto mengizinkan pemilik dan
-admin (200), menolak pengguna lain (403) dan tamu (302), serta aturan
-`.htaccess` tetap terpasang setelah cleanup dan pembuatan ulang folder uji.
+diubah lewat `APACHE_TEST_PORT`), memuat `mod_rewrite` dan `mod_alias`, dan
+memakai database uji `db_upkeep_test`. Skrip memeriksa: aplikasi berjalan di
+Apache, unggah foto nyata ke `uploads_test/`, akses langsung ke `uploads/`
+dan `uploads_test/` ditolak (403) termasuk saat sudah login, endpoint foto
+mengizinkan pemilik dan admin (200), menolak pengguna lain (403) dan tamu
+(302), serta aturan `.htaccess` tetap terpasang setelah cleanup dan
+pembuatan ulang folder uji. REV-013: skrip juga memeriksa mod_rewrite/mod_alias
+termuat, contoh vhost produksi memakai `AllowOverride All` dan aturan
+penolakan, `.htaccess` folder internal terpasang, serta akses langsung (403)
+ke `database.sql`, `README.md`, `koneksi.php`, `config.local.php`,
+`koneksi.uji.php`, `koneksi.example.php`, `.git/HEAD`, file nyata di
+`tests/`, `migrations/`, `seeds/`, `tools/`, `docs/`. Foto nyata di `uploads/`
+mode normal diuji pada **salinan proyek terisolasi** di direktori sementara
+(bukan folder `uploads/` operasional); isi `uploads/` operasional dibandingkan
+sebelum dan sesudah pengujian.
 
 Uji cookie session `Secure` melalui HTTPS nyata (Apache + `mod_ssl`,
 sertifikat self-signed, database uji):
@@ -437,19 +454,20 @@ MYSQL_BIN=/path/ke/mysql DB_PORT=3307 bash tests/https_secure_cookie_test.sh
 Skrip membuat sertifikat dan konfigurasi Apache sementara (port default
 `8443`, dapat diubah lewat `HTTPS_TEST_PORT`), lalu memeriksa cookie session
 pada HTTPS memiliki atribut `Secure`, `HttpOnly`, `SameSite=Lax`, login dan
-dashboard melalui HTTPS berhasil, serta akses langsung `uploads/` dan
-`uploads_test/` tetap ditolak (403).
+dashboard melalui HTTPS berhasil, serta akses langsung `uploads/`,
+`uploads_test/`, `database.sql`, dan `tests/e2e.sh` tetap ditolak (403).
 
-Uji browser fungsional dan responsif (Playwright, database uji):
+Uji browser fungsional, responsif, dan isolasi (Playwright, database uji):
 
 ```bash
 # 1. Siapkan dependensi sekali (memakai Chrome sistem lewat CHROME_PATH)
 cd tests/browser && npm install
 
-# 2. Jalankan server uji di terminal lain (dari root proyek)
-UPKEEP_TESTING=1 DB_PORT=3307 php -S 127.0.0.1:8082 -t . router.php
-
-# 3. Jalankan pengujian dari folder tests/browser
+# 2. Jalankan pengujian dari folder tests/browser.
+#    Harness menyalakan sendiri server php -S dengan UPKEEP_TESTING=1,
+#    db_upkeep_test, dan uploads_test, lalu memvalidasinya lewat probe.
+PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
+CHROME_PATH="/path/ke/chrome" node isolation_test.js
 PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
 CHROME_PATH="/path/ke/chrome" node flow.js
 PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
@@ -458,13 +476,20 @@ PHP_BIN=/path/ke/php MYSQL_BIN=/path/ke/mysql DB_PORT=3307 \
 CHROME_PATH="/path/ke/chrome" node screenshots.js
 ```
 
+`isolation_test.js` membuktikan kontrol negatif REV-012: URL nonlokal,
+server lokal mode normal, dan server dengan database berbeda ditolak;
+data sentinel di database dan `uploads_test/` tetap utuh saat penolakan.
 `flow.js` menguji alur pengunjung, pelapor, dan admin dengan foto JPEG nyata
 (`tests/browser/fixtures/foto_rusak.jpg`) serta file Excel nyata untuk import,
 termasuk verifikasi file XLSX dan PDF hasil export. `responsive.js` memeriksa
 halaman utama pada viewport 390×844, 768×1024, dan 1440×900 (overflow
 horizontal, menu mobile, grafik, modal). `screenshots.js` menyimpan screenshot
-ke `docs/screenshots/`. Ketiga skrip mereset sendiri database `db_upkeep_test`
-(memerlukan `PHP_BIN` dan `MYSQL_BIN`) dan tidak memakai database operasional.
+ke `docs/screenshots/`. Semua skrip memvalidasi target lebih dulu, lalu
+mereset database `db_upkeep_test` (memerlukan `PHP_BIN` dan `MYSQL_BIN`).
+Bila `BASE_URL` diisi, harness memeriksa URL lokal dan probe
+`/__upkeep_test_probe`: server ditolak bila bukan `UPKEEP_TESTING=1`,
+database bukan `db_upkeep_test`, atau folder upload bukan `uploads_test`.
+Tanpa `BASE_URL`, harness memakai server uji miliknya sendiri.
 
 ### Menjalankan aplikasi dalam mode pengujian
 
@@ -550,8 +575,17 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
    membandingkan isi `uploads/` sebelum dan sesudah pengujian; perubahan pada
    folder operasional membuat test gagal.
 7. **Tidak menyentuh database operasional.** Tidak ada kredensial yang
-   ditulis ke repository. `config.local.php` dan `koneksi.php` tetap
-   diabaikan Git.
+ditulis ke repository. `config.local.php` dan `koneksi.php` tetap
+diabaikan Git.
+8. **Browser test memvalidasi server HTTP (REV-012).** `tests/browser/harness.js`
+   menolak URL nonlokal, lalu memanggil probe `/__upkeep_test_probe` (hanya
+   ada bila `UPKEEP_TESTING=1`) dan mewajibkan `testing=true`,
+   `db_name_env=db_upkeep_test`, host database lokal, `active_database=db_upkeep_test`,
+   serta `upload_dir=uploads_test` sebelum reset database atau menghapus isi
+   `uploads_test/`. Harness menjalankan server uji miliknya sendiri
+   (`php -S` + `router.php`). Setelah reset, probe diverifikasi ulang. Bila
+   safety check gagal, database dan file tidak diubah (dibuktikan oleh
+   `tests/browser/isolation_test.js`).
 
 ### Exit code
 
@@ -563,19 +597,21 @@ E2E_SELF_TEST_FAIL=1 PHP_BIN=... MYSQL_BIN=... DB_PORT=3307 bash tests/e2e.sh
 
 ### Hasil pengujian aktual
 
-Dijalankan pada 16–17 Desember 2026 dengan MySQL 8.4.3, PHP 8.3.37, dan Apache 2.4.71 (uji Apache):
+Dijalankan pada 17 Desember 2026 dengan MySQL 8.4.3, PHP 8.3.37, dan Apache 2.4.71 (uji Apache):
 
 | Skenario | Total | PASS | FAIL | SKIPPED | Exit code |
 |---|---|---|---|---|---|
-| `tests/e2e.sh` (baseline + UPK-003/004/005 + .htaccess uploads_test) | 148 | 148 | 0 | 0 | 0 |
-| `tests/apache_upload_test.sh` (Apache 2.4.71 + mod_php, foto nyata) | 21 | 21 | 0 | 0 | 0 |
+| `tests/e2e.sh` (baseline + REV-012 probe + router internal + UPK-007 batas judul) | 182 | 182 | 0 | 0 | 0 |
+| `tests/apache_upload_test.sh` (REV-013, mod_rewrite/mod_alias, file internal, salinan terisolasi) | 47 | 47 | 0 | 0 | 0 |
 | `tests/db_install_test.sh` (UPK-002/003 + REV-009/010 + login_attempts) | 39 | 39 | 0 | 0 | 0 |
 | `tests/password_input_test.php` (REV-011) | 5 | 5 | 0 | 0 | 0 |
 | `tests/session_security_test.php` (UPK-005) | 11 | 11 | 0 | 0 | 0 |
-| `tests/https_secure_cookie_test.sh` (Apache 2.4.71 + mod_ssl) | 8 | 8 | 0 | 0 | 0 |
-| `tests/browser/flow.js` (Playwright + Chrome, foto & Excel nyata) | 110 | 110 | 0 | 0 | 0 |
+| `tests/https_secure_cookie_test.sh` (Apache 2.4.71 + mod_ssl, file internal 403) | 10 | 10 | 0 | 0 | 0 |
+| `tests/browser/isolation_test.js` (REV-012 safety check + sentinel) | 18 | 18 | 0 | 0 | 0 |
+| `tests/browser/flow.js` (Playwright + Chrome, foto & Excel nyata, UPK-008 label) | 112 | 112 | 0 | 0 | 0 |
 | `tests/browser/responsive.js` (mobile/tablet/desktop) | 103 | 103 | 0 | 0 | 0 |
-| **Total suite otomatis + browser** | **445** | **445** | **0** | **0** | - |
+| **Total suite otomatis + browser** | **527** | **527** | **0** | **0** | - |
+| `E2E_SELF_TEST_FAIL=1 bash tests/e2e.sh` | 183 | 182 | 1 | 0 | 1 (gagal) |
 | `DB_NAME=db_upkeep bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `DB_HOST=192.0.2.1 bash tests/e2e.sh` | 0 | 0 | 0 | 0 | 2 (ditolak) |
 | `tests/reset_database.sh` tanpa `UPKEEP_TESTING=1` | 0 | 0 | 0 | 0 | 2 (ditolak) |
@@ -621,7 +657,11 @@ pengunjung, pelapor, dan admin tanpa horizontal overflow.
 | Browser pelapor | PASS | Lihat/ubah/hapus laporan, foto nyata, timeline, profil, ganti password, logout |
 | Browser admin | PASS | Penanganan laporan, CRUD master data, import Excel, export XLSX/PDF terverifikasi |
 | Responsif | PASS | 3 viewport, tanpa horizontal overflow, menu mobile dan modal berfungsi |
-| File internal | PASS | `.htaccess` + `router.php` menolak `database.sql`, `README.md`, `tests/`, `.git/`, `koneksi.php` (403) |
+| File internal | PASS | `.htaccess` + `router.php` menolak `database.sql`, `README.md`, `tests/`, `.git/`, `migrations/`, `seeds/`, `tools/`, `docs/`, `koneksi*.php` (403); diuji pada Apache nyata dengan mod_rewrite + mod_alias |
+| Judul laporan (UPK-007) | PASS | 5–150 karakter di tambah dan edit; batas 4, 5, 150, 151 diuji |
+| Import Excel (UPK-008) | PASS | Hanya `.xlsx` satu kolom `Nama`; CSV ditolak; petunjuk dan label sesuai implementasi |
+| Isolasi browser (REV-012) | PASS | URL nonlokal, server mode normal, dan database berbeda ditolak; sentinel tetap utuh |
+| Backup di luar dokumen | PASS (dokumentasi) | Prosedur backup database dan foto disimpan di luar document root |
 | Rate limit login | PASS | 5 gagal/15 menit per email+IP; lintas session; pulih setelah jendela lewat |
 | Akses dashboard tanpa login | PASS | Dialihkan ke `auth/login.php` |
 | Role access | PASS | User biasa ditolak di halaman admin |
@@ -687,7 +727,13 @@ dengan Chrome headless melalui Playwright.
 - File internal tidak dapat diakses melalui web: root `.htaccess` dan
   `router.php` menolak `tests/`, `migrations/`, `seeds/`, `tools/`, `docs/`,
   `.git`, file tersembunyi, file `.sql`/`.md`/log, serta `koneksi*.php` dan
-  `config.local.php`.
+  `config.local.php`. Root `.htaccess` memakai lapis `Require all denied` per
+  folder (`tests/.htaccess`, `migrations/.htaccess`, `seeds/.htaccess`,
+  `tools/.htaccess`, `docs/.htaccess`), `RedirectMatch` (mod_alias), dan
+  `RewriteRule` (mod_rewrite), sehingga proteksi tidak bergantung pada satu
+  modul saja. Prasyarat Apache: `AllowOverride All`, `mod_rewrite`, dan
+  `mod_alias`; contoh konfigurasi dan langkah verifikasi ada di
+  `deploy/apache-upkeep.conf.example` dan bagian 15.
 - Cookie session `Secure` sudah diverifikasi melalui koneksi HTTPS nyata
   (Apache + `mod_ssl`), selain pengujian unit konfigurasi session.
 
@@ -717,6 +763,13 @@ dengan Chrome headless melalui Playwright.
   menjalankannya di Apache.
 - Uji browser membutuhkan Node.js, Playwright, dan Chrome; belum ada framework
   unit test PHP.
+- Browser test memakai server `php -S` milik harness. Pengujian browser
+  terhadap Apache nyata belum dilakukan; perilaku Apache diuji lewat skrip
+  terpisah (`tests/apache_upload_test.sh`, `tests/https_secure_cookie_test.sh`).
+- Konfigurasi Nginx belum disediakan/diuji; aturan ekuivalen untuk menolak
+  `/tests/`, `/migrations/`, `/seeds/`, `/tools/`, `/docs/`, `/.git/`,
+  `/uploads/`, `/uploads_test/`, `database.sql`, `koneksi*.php`, dan
+  `config.local.php` harus ditulis di konfigurasi server.
 
 ## 15. Deployment
 
@@ -725,8 +778,11 @@ dengan Chrome headless melalui Playwright.
 - PHP 8.0+ (disarankan 8.3) dengan ekstensi `pdo_mysql`, `fileinfo`,
   `mbstring`, `session`, `openssl`.
 - MySQL 8.x atau MariaDB 10.4+.
-- Apache 2.4 dengan `mod_php` atau PHP-FPM, dukungan `.htaccess`
-  (`AllowOverride All`), dan HTTPS (`mod_ssl` atau TLS di reverse proxy).
+- Apache 2.4 dengan `mod_php` atau PHP-FPM, `mod_rewrite` dan `mod_alias`
+  aktif, dukungan `.htaccess` (`AllowOverride All`), dan HTTPS (`mod_ssl`
+  atau TLS di reverse proxy). Bila `AllowOverride All` tidak tersedia, aturan
+  `<LocationMatch>`/`<FilesMatch>` di contoh vhost tetap wajib aktif agar
+  proteksi file internal tidak nonaktif diam-diam.
 - Folder `uploads/` dapat ditulisi user web. Folder `uploads_test/` tidak
   diperlukan di produksi.
 - Browser pengguna dapat memuat CDN Tailwind, ApexCharts, Lucide, SweetAlert2,
@@ -743,7 +799,19 @@ dengan Chrome headless melalui Playwright.
 3. Set `display_errors=Off` dan `log_errors=On` di php.ini/hosting. Contoh
    konfigurasi Apache produksi ada di `deploy/apache-upkeep.conf.example`
    (redirect HTTP ke HTTPS, TLS 1.2/1.3, batas upload, proteksi berlapis).
-   Pastikan `AllowOverride All` atau aturan penolakan di vhost aktif.
+   Pastikan `AllowOverride All` atau aturan penolakan di vhost aktif, dan
+   `mod_rewrite`/`mod_alias` termuat (`httpd -M`).
+   Verifikasi wajib setelah deploy:
+   ```bash
+   curl -I https://<domain>/index.php       # 200
+   curl -I https://<domain>/database.sql    # 403
+   curl -I https://<domain>/tests/e2e.sh    # 403
+   curl -I https://<domain>/.git/HEAD       # 403
+   curl -I https://<domain>/uploads/        # 403
+   curl -I https://<domain>/koneksi.php     # 403
+   ```
+   Bila salah satu hasil bukan 403, proteksi file internal nonaktif; perbaiki
+   konfigurasi sebelum dipakai.
 4. Izinkan `uploads/` ditulisi user web; jangan memberi izin tulis ke file PHP.
    Pastikan `uploads/.htaccess` ikut terpasang.
 5. Aktifkan HTTPS. Aplikasi menandai cookie session `Secure` bila request
@@ -775,15 +843,21 @@ sesuai prosedur pengelola.
 
 ### Backup, pemulihan, dan rollback
 
+Backup database dan foto wajib disimpan **di luar document root** (mis.
+`/var/backups/upkeep/` atau storage terpisah), bukan di dalam folder proyek,
+agar file backup tidak dapat diunduh melalui web. Batasi izin baca hanya untuk
+operator.
+
 ```bash
-# Backup database
-mysqldump -u root -p --single-transaction db_upkeep > backup-db-YYYYMMDD.sql
-# Backup foto
-tar -czf backup-uploads-YYYYMMDD.tar.gz uploads/
+# Backup database (disimpan di luar document root)
+mysqldump -u root -p --single-transaction db_upkeep > /var/backups/upkeep/backup-db-YYYYMMDD.sql
+# Backup foto (disimpan di luar document root)
+tar -czf /var/backups/upkeep/backup-uploads-YYYYMMDD.tar.gz /var/www/upkeep/uploads/
 ```
 
-Pemulihan: impor file SQL ke database kosong, ekstrak arsip `uploads/`, lalu
-pastikan `koneksi.php` menunjuk database yang benar. Rollback aplikasi: deploy
+Pemulihan: impor file SQL ke database kosong, ekstrak arsip `uploads/` ke
+folder `uploads/` proyek, lalu pastikan `koneksi.php` menunjuk database yang
+benar. Rollback aplikasi: deploy
 commit/tag sebelumnya lalu sesuaikan migrasi database (semua migrasi bersifat
 aditif; backup sebelum migrasi wajib). Uji prosedur backup/restore di staging
 sebelum produksi.
